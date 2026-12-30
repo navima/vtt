@@ -200,7 +200,7 @@ Each client has one WebSocket. JSON is used for all messages; payloads at this s
 |---|---|---|---|
 | Command (client to server) | `token.move`, `scene.edit`, `scene.activate` | n/a | No |
 | Event (server to clients) | `token.moved`, `door.toggled`, `item.hidden`, `scene.activated` | Yes, with sequence number | No |
-| Transient (relayed) | drag previews, annotation points | No | Yes |
+| Transient (relayed) | drag previews, annotation points, measurements | No | Yes |
 
 ### Command flow
 
@@ -471,6 +471,14 @@ Annotations are freehand strokes that fade 5 seconds after the stroke ends.
 - A stroke with no new points for 2 seconds counts as finished.
 - Each seat has its own colour. Annotations draw above fog.
 - The DM can clear all current strokes or mute a player's drawing.
+
+### Measurements
+
+A measurement is a line with its length, shown while the pointer is held down.
+
+- Everyone on the same scene sees it as it is drawn. It is a transient message at 20 Hz, like a drag.
+- It disappears for everyone when it ends, including when the person measuring leaves, changes scene or is muted.
+- Anyone can measure, but measurements by spectators and muted players stay on their own screen.
 
 ### Grid
 

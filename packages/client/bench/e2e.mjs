@@ -201,6 +201,21 @@ try {
   await shot(dm, 'e2e-6-dm-encounter');
   await player.keyboard.press('v');
 
+  // Measuring
+  await player.keyboard.press('r');
+  await player.mouse.move(...(await at(player, 6.5, 6.5)));
+  await player.mouse.down();
+  await player.mouse.move(...(await at(player, 9.5, 6.5)), { steps: 5 });
+  const distance = () => view.labels.children.filter((l) => l.visible).map((l) => l.text).join();
+  const own = await player.waitForFunction(distance).then((h) => h.jsonValue());
+  for (const [name, p] of [['DM', dm], ['spectator', spectator]]) {
+    await until(`the ${name} sees a measurement while it happens`, p, (own) => String([...game.rulers.values()]) === '6.5,6.5,9.5,6.5' && view.labels.children.some((l) => l.visible && l.text === own), own);
+  }
+  await spectator.screenshot({ path: `${out}/e2e-9-measurement.png` });
+  await player.mouse.up();
+  await until('and no longer once it ends', spectator, () => game.rulers.size === 0 && view.labels.children.every((l) => !l.visible));
+  await player.keyboard.press('v');
+
   // DM preview of the player view
   await dm.keyboard.press('Escape');
   await button(dm, 'Player view').click();

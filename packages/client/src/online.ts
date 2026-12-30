@@ -1,6 +1,6 @@
 import {
   CLOSE_SIGNED_OUT, applyCampaignEvent, applyEvent, effectiveRuleSet, sceneChecksum, unpackCampaign, unpackScene,
-  type ClientMessage, type Command, type CommandResult, type Membership, type Point, type Role, type SceneEdit, type SceneEvent, type SceneSnapshot,
+  type ClientMessage, type Command, type CommandResult, type Membership, type Point, type Role, type Ruler, type SceneEdit, type SceneEvent, type SceneSnapshot,
   type SceneState, type ServerMessage, type StreamEvent,
 } from '@vtt/shared';
 import { Game } from './game';
@@ -46,7 +46,8 @@ export class OnlineGame extends Game {
   private retry = 0;
   private awaitingPong = false;
   private closed = false;
-  private live: { id: string; at: Point | null } | null = null;
+  /** The newest position, until it is sent. There is only one, because nobody drags two things at once. */
+  private live: Extract<ClientMessage, { t: 'drag' | 'measure' }> | null = null;
   private liveTimer = 0;
   private preloaded: string | null = null;
 
@@ -94,6 +95,7 @@ export class OnlineGame extends Game {
       if (socket !== this.socket) return;
       this.socket = null;
       this.live = null;
+      this.clearRulers();
       this.dropPending();
       if (this.closed) return;
       // Browsers do not tell why a connection was refused, so ask whether the login still counts.
@@ -195,11 +197,19 @@ export class OnlineGame extends Game {
   // ---- Live messages ----
 
   override sendDrag(id: string, at: Point | null) {
-    if (!at) {
+    this.sendLive({ t: 'drag', id, at }, !at);
+  }
+
+  override sendRuler(ruler: Ruler | null) {
+    this.sendLive({ t: 'measure', ruler }, !ruler);
+  }
+
+  private sendLive(message: NonNullable<typeof this.live>, last: boolean) {
+    if (last) {
       this.stopLive();
-      return this.transmit({ t: 'drag', id, at: null });
+      return this.transmit(message);
     }
-    this.live = { id, at };
+    this.live = message;
     if (this.liveTimer) return;
     this.flushLive();
     this.liveTimer = window.setInterval(() => this.flushLive(), LIVE_MS);
@@ -207,7 +217,7 @@ export class OnlineGame extends Game {
 
   private flushLive() {
     if (!this.live) return this.stopLive();
-    if (!this.congested) this.transmit({ t: 'drag', ...this.live });
+    if (!this.congested) this.transmit(this.live);
     this.live = null;
   }
 
@@ -215,6 +225,11 @@ export class OnlineGame extends Game {
     this.live = null;
     clearInterval(this.liveTimer);
     this.liveTimer = 0;
+  }
+
+  private clearRulers() {
+    this.rulers.clear();
+    this.onRulers();
   }
 
   private get congested() {
@@ -265,6 +280,10 @@ export class OnlineGame extends Game {
         return this.onDrag(m.id, m.at);
       case 'stroke':
         return this.onStroke(`${m.seat}:${m.id}`, m.points, this.campaign.seats.get(m.seat)?.colour ?? 0xffffff, m.ended);
+      case 'measure':
+        if (m.ruler) this.rulers.set(m.by, m.ruler);
+        else this.rulers.delete(m.by);
+        return this.onRulers();
       case 'strokes.clear':
         return this.onStrokesCleared();
       case 'presence':
@@ -283,6 +302,7 @@ export class OnlineGame extends Game {
     this.confirmed = unpackScene(scene);
     this.sceneSeq = seq;
     this.stopLive();
+    this.clearRulers();
     // Changes to the previous scene can no longer be shown, but their answers are still awaited.
     for (const p of this.pending.values()) p.predicted = [];
     this.exploration.open(this.confirmed, effectiveRuleSet(this.campaign, this.confirmed), this.confirmed.id === this.campaign.activeScene, explored);

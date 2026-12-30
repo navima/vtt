@@ -193,6 +193,43 @@ describe('permissions', () => {
     expect(dm.seen.findLast((m) => m.t === 'drag')).toMatchObject({ at: null });
   });
 
+  it('shows measurements to the others on the scene until they end', async () => {
+    const { dm, alice, bob, spectator } = await party();
+    const measure = async (c: TestClient, ruler: unknown = [[1.5, 1.5], [4.5, 1.5]]) => { c.raw({ t: 'measure', ruler }); await c.sync(); };
+    const got = async (c: TestClient) => { await c.sync(); return c.seen.flatMap((m) => (m.t === 'measure' ? [m] : [])); };
+    await measure(alice);
+    await measure(dm);
+    expect(await got(bob)).toMatchObject([{ ruler: [[1.5, 1.5], [4.5, 1.5]] }, { ruler: [[1.5, 1.5], [4.5, 1.5]] }]);
+    const [first, second] = await got(spectator);
+    expect(first!.by).not.toBe(second!.by);
+    expect(await got(alice)).toHaveLength(1);
+    await measure(alice, null);
+    expect((await got(bob)).at(-1)).toEqual({ t: 'measure', by: first!.by, ruler: null });
+
+    // Muting and leaving end it too.
+    await measure(alice);
+    await dm.command({ type: 'seat.change', id: alice.seat, change: { muted: true } });
+    expect((await got(bob)).at(-1)).toEqual({ t: 'measure', by: first!.by, ruler: null });
+    const ended = bob.next((m) => m.t === 'measure');
+    dm.close();
+    expect(await ended).toEqual({ t: 'measure', by: second!.by, ruler: null });
+
+    const before = (await got(bob)).length;
+    await measure(alice);
+    await measure(spectator);
+    expect(await got(bob)).toHaveLength(before);
+  });
+
+  it('keeps measurements on their scene', async () => {
+    const { dm, alice } = await party();
+    const { id } = await dm.command({ type: 'scene.create', name: 'Other', from: 'blank' });
+    dm.raw({ t: 'measure', ruler: [[1.5, 1.5], [4.5, 1.5]] });
+    dm.raw({ t: 'open', scene: id });
+    dm.raw({ t: 'measure', ruler: [[2.5, 2.5], [4.5, 1.5]] });
+    await dm.sync(); await alice.sync();
+    expect(alice.seen.flatMap((m) => (m.t === 'measure' ? [m.ruler] : []))).toEqual([[[1.5, 1.5], [4.5, 1.5]], null]);
+  });
+
   it('survives malformed input', async () => {
     const { dm, alice } = await party();
     alice.raw({ t: 'command', id: 900, command: { type: 'token.move', scene: 1 } });

@@ -67,6 +67,9 @@ export interface CommandResult {
   secret?: string;
 }
 
+/** From where to where someone is measuring. */
+export type Ruler = readonly [from: Point, to: Point];
+
 export type ClientMessage =
   /** First message after connecting. The other fields are missing when the client has no state yet. */
   | { t: 'hello'; epoch?: string; scene?: string; campaignSeq?: number; sceneSeq?: number }
@@ -76,6 +79,8 @@ export type ClientMessage =
   /** Null ends the preview. */
   | { t: 'drag'; id: string; at: Point | null }
   | { t: 'stroke'; id: string; points: readonly number[]; ended: boolean }
+  /** Null when the measurement ends. */
+  | { t: 'measure'; ruler: Ruler | null }
   | { t: 'ping' };
 
 export type StreamEvent =
@@ -103,6 +108,8 @@ export type ServerMessage =
   | { t: 'rejected'; id: number; reason: string }
   | { t: 'drag'; id: string; at: Point | null }
   | { t: 'stroke'; seat: string; id: string; points: readonly number[]; ended: boolean }
+  /** `by` tells connections apart, because one seat can have several. */
+  | { t: 'measure'; by: number; ruler: Ruler | null }
   | { t: 'strokes.clear' }
   /** Seats that are connected. */
   | { t: 'presence'; seats: readonly string[] }

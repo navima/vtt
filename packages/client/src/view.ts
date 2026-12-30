@@ -1,5 +1,5 @@
 import {
-  gridDistance, newId, pathBlocked, type ItemKind, type MapObject, type Point, type SceneEdit, type SceneEvent, type Token, type Wall,
+  gridDistance, newId, pathBlocked, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Token, type Wall,
 } from '@vtt/shared';
 import { ColorMatrixFilter, Container, Graphics, Sprite, Text, type Texture, type WebGLRenderer } from 'pixi.js';
 import { Pictures } from './art';
@@ -43,7 +43,8 @@ type Drag =
   | { kind: 'draw'; stroke: string; unsent: number[]; sentAt: number }
   /** `at` is the corner set by pressing. Null when a finger is still choosing where the segment ends. */
   | { kind: 'wall'; at: Point | null }
-  | { kind: 'measure' | 'box'; from: Point; to: Point };
+  | { kind: 'measure'; ruler: Ruler }
+  | { kind: 'box'; from: Point; to: Point };
 
 /** Map and fog are drawn with at most this many pixels while the camera moves on a slow machine. */
 const MOTION_PIXELS = 1_500_000;
@@ -114,7 +115,8 @@ export class MapView {
   private readonly dmWalls = new Graphics();
   private readonly dmLights = new Container();
   private readonly arrival = new Graphics();
-  private readonly label = new Text({ text: '', anchor: { x: 0.5, y: 1.4 }, style: { fontFamily: 'system-ui, sans-serif', fontSize: 30, fontWeight: '600', fill: 0xffffff, stroke: { color: 0x101014, width: 6 } } });
+  /** Distances. Kept for reuse, hidden while there are fewer to show. */
+  private readonly labels = new Container<Text>();
   private readonly strokeLayer = new Container();
   private readonly overlay = new Graphics();
   private readonly tokenSprites = new Map<string, Sprite>();
@@ -168,7 +170,7 @@ export class MapView {
     desaturate.desaturate();
     this.greyTokens.filters = [desaturate];
     this.dmLayer.addChild(this.dmWalls, this.dmLights);
-    this.world.addChild(this.arrival, this.greyTokens, this.tokens, this.dmLayer, this.strokeLayer, this.overlay, this.label);
+    this.world.addChild(this.arrival, this.greyTokens, this.tokens, this.dmLayer, this.strokeLayer, this.overlay, this.labels);
     this.screenRoot.addChild(this.fog.composite, this.world);
 
     this.openScene = game.scene.id;
@@ -179,6 +181,7 @@ export class MapView {
       this.onUiChange();
     });
     game.exploration.onUpdate = () => this.invalidate();
+    game.onRulers = () => this.invalidate();
     this.listen(renderer.canvas as HTMLCanvasElement);
   }
 
@@ -190,6 +193,7 @@ export class MapView {
   private follow({ events, opened }: GameChange) {
     const { game } = this;
     if (opened) {
+      this.endRuler();
       this.drag = this.chain = null;
       this.dropPress();
       this.previews.clear();
@@ -368,6 +372,7 @@ export class MapView {
   cancel(): boolean {
     const busy = !!this.drag || !!this.chain || this.selection.size > 0 || this.tool !== 'select';
     if (this.drag?.kind === 'token') this.game.sendDrag(this.drag.id, null);
+    this.endRuler();
     if (this.drag || this.chain) this.drag = this.chain = null;
     else if (this.tool !== 'select') this.tool = 'select';
     else this.select(null, false);
@@ -648,25 +653,19 @@ export class MapView {
       } else continue;
       overlay.stroke({ width: w ? 0.16 : 0.07, color: 0x9fd8ff });
     }
-    let measured: { from: Point; to: Point } | null = null;
+    const measured: Ruler[] = [...game.rulers.values()];
+    if (drag?.kind === 'measure') measured.push(drag.ruler);
+    for (const [from, to] of measured) overlay.moveTo(...from).lineTo(...to).stroke({ width: 0.08, color: 0xffe08a, cap: 'round' });
     if (drag?.kind === 'token') {
       const blocked = game.role !== 'dm' && !this.legalPath(drag);
-      measured = { from: drag.path[0]!, to: [drag.x, drag.y] };
-      overlay.moveTo(...measured.from).lineTo(...measured.to).stroke({ width: 0.06, color: blocked ? 0xff5a5a : 0x9fd8ff });
-    } else if (drag?.kind === 'measure') {
-      measured = drag;
-      overlay.moveTo(...drag.from).lineTo(...drag.to).stroke({ width: 0.08, color: 0xffe08a, cap: 'round' });
+      const from = drag.path[0]!, to: Point = [drag.x, drag.y];
+      measured.push([from, to]);
+      overlay.moveTo(...from).lineTo(...to).stroke({ width: 0.06, color: blocked ? 0xff5a5a : 0x9fd8ff });
     } else if (drag?.kind === 'box') {
       const [x1, y1] = drag.from, [x2, y2] = drag.to;
       overlay.rect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)).fill({ color: 0x9fd8ff, alpha: 0.12 }).stroke({ width: 0.05, color: 0x9fd8ff });
     }
-    this.label.visible = !!measured;
-    if (measured) {
-      const { distance, unit } = scene.grid;
-      this.label.text = `${Math.round(gridDistance(game.rules, measured.from, measured.to) * distance * 100) / 100} ${unit}`;
-      this.label.position.set(...measured.to);
-      this.label.scale.set((devicePixelRatio * 0.6) / this.camera.scale);
-    }
+    this.drawDistances(measured);
     if (this.chain) {
       overlay.moveTo(...this.chain.from).lineTo(...this.chain.to).stroke({ width: 0.1, color: 0xff5a5a });
       overlay.circle(...this.chain.from, 0.12).circle(...this.chain.to, 0.12).fill(0xffffff);
@@ -677,6 +676,22 @@ export class MapView {
       ring(overlay, p.x, p.y, p.size * (0.5 + k)).stroke({ width: 0.1, color: 0xffe08a, alpha: 1 - k });
     }
     return this.strokes.size > 0 || this.pulses.length > 0;
+  }
+
+  private drawDistances(rulers: readonly Ruler[]) {
+    const { labels, game } = this;
+    const { distance, unit } = game.scene.grid;
+    while (labels.children.length < rulers.length) {
+      labels.addChild(new Text({ text: '', anchor: { x: 0.5, y: 1.4 }, style: { fontFamily: 'system-ui, sans-serif', fontSize: 30, fontWeight: '600', fill: 0xffffff, stroke: { color: 0x101014, width: 6 } } }));
+    }
+    labels.children.forEach((label, i) => {
+      const ruler = rulers[i];
+      label.visible = !!ruler;
+      if (!ruler) return;
+      label.text = `${Math.round(gridDistance(game.rules, ...ruler) * distance * 100) / 100} ${unit}`;
+      label.position.set(...ruler[1]);
+      label.scale.set((devicePixelRatio * 0.6) / this.camera.scale);
+    });
   }
 
   private pulseRevealed(event: SceneEvent) {
@@ -863,6 +878,7 @@ export class MapView {
   /** Ends the drag without its effect. */
   private abandonDrag() {
     const d = this.drag;
+    this.endRuler();
     this.drag = null;
     if (d?.kind === 'token') this.game.sendDrag(d.id, null);
     else if (d?.kind === 'draw') this.endStroke(d);
@@ -874,6 +890,11 @@ export class MapView {
     }
     this.stateDirty = this.mapDirty = true;
     this.invalidate();
+  }
+
+  /** Takes the own measurement off everyone else's screen. */
+  private endRuler() {
+    if (this.drag?.kind === 'measure') this.game.sendRuler(null);
   }
 
   private endStroke(d: Extract<Drag, { kind: 'draw' }>) {
@@ -906,7 +927,8 @@ export class MapView {
       }
       case 'measure': {
         const from = this.snapPoint(at, 1, this.unsnapped(e));
-        this.drag = { kind: 'measure', from, to: from };
+        this.drag = { kind: 'measure', ruler: [from, from] };
+        game.sendRuler(this.drag.ruler);
         return;
       }
       case 'wall': {
@@ -985,9 +1007,14 @@ export class MapView {
       }
       case 'wall':
         return;
-      case 'measure':
-        d.to = this.snapPoint(at, 1, this.unsnapped(e));
+      case 'measure': {
+        const [from, [x, y]] = d.ruler;
+        const to = this.snapPoint(at, 1, this.unsnapped(e));
+        if (to[0] === x && to[1] === y) return;
+        d.ruler = [from, to];
+        this.game.sendRuler(d.ruler);
         return;
+      }
       case 'box':
         d.to = at;
         return;
@@ -1039,7 +1066,7 @@ export class MapView {
         return;
       }
       case 'measure':
-        return;
+        return this.game.sendRuler(null);
       case 'box':
         return this.selectBox(d.from, d.to);
       case 'item':

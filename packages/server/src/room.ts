@@ -47,15 +47,19 @@ interface OpenScene {
 }
 
 interface Client {
+  readonly number: number;
   readonly socket: WebSocket;
   readonly seat: string;
   scene: string;
   ready: boolean;
   dragging: string | null;
+  measuring: boolean;
   alive: boolean;
   allowance: number;
   refilled: number;
 }
+
+const mayDraw = (seat: Seat) => seat.role !== 'spectator' && !seat.muted;
 
 /** One campaign in play. Commands are processed one at a time, because nothing here waits. */
 export class Room {
@@ -70,6 +74,7 @@ export class Room {
   private readonly timers: NodeJS.Timeout[];
   /** Orders events across both streams. */
   private order = 0;
+  private connections = 0;
   private exploring = false;
 
   constructor(store: Store, campaign: CampaignState, address?: string) {
@@ -96,7 +101,8 @@ export class Room {
 
   connect(socket: WebSocket, seat: string) {
     const client: Client = {
-      socket, seat, scene: this.campaign.activeScene, ready: false, dragging: null, alive: true, allowance: BURST, refilled: Date.now(),
+      number: ++this.connections, socket, seat, scene: this.campaign.activeScene, ready: false, dragging: null, measuring: false, alive: true,
+      allowance: BURST, refilled: Date.now(),
     };
     this.clients.add(client);
     socket.on('pong', () => (client.alive = true));
@@ -104,6 +110,7 @@ export class Room {
     socket.on('close', () => {
       this.clients.delete(client);
       this.endDrag(client);
+      this.endMeasuring(client);
       this.presence();
     });
     socket.on('message', (data) => {
@@ -144,6 +151,7 @@ export class Room {
       case 'open':
         if (!allowed || seat.role !== 'dm' || !this.campaign.scenes.some((s) => s.id === message.scene)) return;
         this.endDrag(client);
+        this.endMeasuring(client);
         client.scene = message.scene;
         return this.send(client, { t: 'update', events: [], open: this.snapshot(client.scene) });
       case 'drag': {
@@ -155,8 +163,14 @@ export class Room {
         return this.relay(client, { t: 'drag', id: message.id, at: message.at });
       }
       case 'stroke':
-        if (!allowed || seat.role === 'spectator' || seat.muted) return;
+        if (!allowed || !mayDraw(seat)) return;
         return this.relay(client, { t: 'stroke', seat: seat.id, id: message.id, points: message.points, ended: message.ended });
+      case 'measure':
+        if (!message.ruler) return this.endMeasuring(client);
+        // Like drawing, this puts something on everyone's screen.
+        if (!allowed || !mayDraw(seat)) return;
+        client.measuring = true;
+        return this.relay(client, { t: 'measure', by: client.number, ruler: message.ruler });
       case 'ping':
         return this.send(client, { t: 'pong' });
     }
@@ -274,6 +288,7 @@ export class Room {
       const moved = target !== c.scene;
       if (moved) {
         c.dragging = null;
+        c.measuring = false;
         c.scene = target;
         if (!snapshots.has(target)) snapshots.set(target, this.snapshot(target));
       }
@@ -284,6 +299,7 @@ export class Room {
     for (const c of this.clients) {
       const seat = this.campaign.seats.get(c.seat)!;
       if (c.dragging && (!canMoveToken(seat.role, seat.id, this.campaign, c.dragging) || !this.open(c.scene).state.tokens.has(c.dragging))) this.endDrag(c);
+      if (!mayDraw(seat)) this.endMeasuring(c);
     }
     if (draft.clearStrokes) for (const c of this.clients) if (c.ready) this.send(c, { t: 'strokes.clear' });
     if (draft.signedOut.size) this.presence();
@@ -362,8 +378,18 @@ export class Room {
     if (!client.dragging) return;
     const id = client.dragging;
     client.dragging = null;
-    // Not lost for slow clients, or a token would stay displaced on their screen.
-    for (const c of this.clients) if (c !== client && c.ready && c.scene === client.scene) this.send(c, { t: 'drag', id, at: null });
+    this.sendOthers(client, { t: 'drag', id, at: null });
+  }
+
+  private endMeasuring(client: Client) {
+    if (!client.measuring) return;
+    client.measuring = false;
+    this.sendOthers(client, { t: 'measure', by: client.number, ruler: null });
+  }
+
+  /** Like relay(), but not lost for slow clients, or what has ended would stay on their screen. */
+  private sendOthers(from: Client, message: ServerMessage) {
+    for (const c of this.clients) if (c !== from && c.ready && c.scene === from.scene) this.send(c, message);
   }
 
   private presence() {

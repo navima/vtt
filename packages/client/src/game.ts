@@ -1,6 +1,6 @@
 import {
   NO_INITIATIVE, TEST_SCENES, VisionEngine, applyCampaignEvent, applyEvent, canMoveToken, createTestScene, effectiveRuleSet, pathBlocked, perceivedToken,
-  type CampaignSettings, type CampaignState, type Level, type Perceived, type Point, type Role, type RuleSet, type SceneEdit, type SceneEvent,
+  type CampaignSettings, type CampaignState, type Level, type Perceived, type Point, type Role, type RuleSet, type Ruler, type SceneEdit, type SceneEvent,
   type SceneState, type Vision,
 } from '@vtt/shared';
 import { ExplorationClient } from './explorationClient';
@@ -22,6 +22,9 @@ export abstract class Game {
   vision!: Vision;
   readonly exploration: ExplorationClient;
   readonly perceived = new Map<string, Perceived>();
+  /** What others are measuring on this scene. */
+  readonly rulers = new Map<number, Ruler>();
+  onRulers = () => {};
   private readonly engine: VisionEngine;
   private readonly listeners = new Set<(change: GameChange) => void>();
 
@@ -62,6 +65,8 @@ export abstract class Game {
   /** Live messages for the other clients. */
   sendDrag(_id: string, _at: Point | null) {}
   sendStroke(_id: string, _points: readonly number[], _ended: boolean) {}
+  /** Null ends the measurement. */
+  sendRuler(_ruler: Ruler | null) {}
 
   protected refresh() {
     const { perf } = this;
