@@ -1,6 +1,7 @@
 <script lang="ts">
   import { newId, type Point, type Wall } from '@vtt/shared';
   import { onMount } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import Initiative from './Initiative.svelte';
   import Inspector from './Inspector.svelte';
   import { OnlineGame } from './online';
@@ -20,7 +21,10 @@
   let tab = $state<'initiative' | 'scenes' | 'people'>('initiative');
   let menu = $state.raw<{ x: number; y: number; hit: Hit | null } | null>(null);
   let tip = $state.raw<{ name: string; x: number; y: number } | null>(null);
-  let collapsed = $state(false);
+  /** There may be no keyboard, so its functions need buttons. */
+  const touch = new MediaQuery('any-pointer: coarse');
+  // On a small screen the panel would cover most of the map. Same width as in the styles below.
+  let collapsed = $state(matchMedia('(max-width: 900px)').matches);
   let tick = $state(0);
   let s = $state.raw(read());
 
@@ -29,6 +33,7 @@
     return {
       ready: game.ready, status: game.status, role: game.role, seatRole: game.seatRole, campaign: game.campaign, scene: game.scene,
       presence: game.presence, tool: view?.tool ?? 'select', wallKind: view?.wallKind ?? 'wall', fog: view?.dmFog ?? true,
+      extend: view?.extend ?? false, free: view?.free ?? false, drawingWall: view?.drawingWall ?? false,
       selection: view ? [...view.selection] : [],
     };
   }
@@ -155,6 +160,7 @@
   const lamp = $derived(menu?.hit?.kind === 'lights' ? s.scene.lights.get(menu.hit.id) : undefined);
   const menuTokens = $derived(menu ? s.selection.flatMap((id) => s.scene.tokens.get(id) ?? []) : []);
   const locked = $derived(s.ready && s.role !== 'dm' && !s.campaign.playerMovement);
+  const turnable = $derived(s.selection.some((id) => (s.scene.tokens.has(id) && game.canMove(id)) || (dm && s.scene.objects.has(id))));
   const act = (run: () => void) => () => { run(); menu = null; };
 </script>
 
@@ -186,6 +192,18 @@
       </div>
     {/if}
 
+    {#if touch.current && s.role !== 'spectator'}
+      <div class="panel touch" role="group" aria-label="Touch controls">
+        {#if s.drawingWall}<button class="primary" onclick={() => view!.endWall()}>End wall</button>{/if}
+        {#if turnable}
+          <button title="Rotate left" aria-label="Rotate left" onclick={() => view!.rotateSelection(-45)}>⟲</button>
+          <button title="Rotate right" aria-label="Rotate right" onclick={() => view!.rotateSelection(45)}>⟳</button>
+        {/if}
+        {#if dm && s.tool === 'select'}<button aria-pressed={s.extend} title="Tap to select several things, drag on the map to select an area" onclick={() => change((v) => (v.extend = !v.extend))}>Multi-select</button>{/if}
+        {#if s.scene.grid.snap || s.tool === 'wall'}<button aria-pressed={!s.free} title="Snap to the grid" onclick={() => change((v) => (v.free = !v.free))}>Snap</button>{/if}
+      </div>
+    {/if}
+
     <aside>
       <button class="fold" aria-expanded={!collapsed} onclick={() => (collapsed = !collapsed)}>{collapsed ? 'Show panel' : 'Hide panel'}</button>
       {#if !collapsed}
@@ -207,7 +225,7 @@
   {/if}
 
   {#if menu && dm}
-    <div class="panel menu" role="menu" style:left="{Math.min(menu.x, innerWidth - 200)}px" style:top="{Math.min(menu.y, innerHeight - 190)}px">
+    <div class="panel menu" role="menu" style:left="{Math.min(menu.x, innerWidth - 200)}px" style:top="{Math.min(menu.y, innerHeight - (touch.current ? 250 : 190))}px">
       {#if menu.hit}
         {#if door?.kind === 'door'}<button role="menuitem" onclick={act(() => game.edit({ type: 'door.toggled', id: door.id, open: !door.open }))}>{door.open ? 'Close' : 'Open'} door</button>{/if}
         {#if lamp}<button role="menuitem" onclick={act(() => game.edit({ type: 'light.toggled', id: lamp.id, on: !lamp.on }))}>Switch {lamp.on ? 'off' : 'on'}</button>{/if}
@@ -237,17 +255,18 @@
 </main>
 
 <style>
-  main { position: fixed; inset: 0; overflow: hidden; }
+  /* Zooming the page would leave no way back, because the map takes all gestures. */
+  main { position: fixed; inset: 0; overflow: hidden; touch-action: pan-x pan-y; }
   .map { position: absolute; inset: 0; }
-  .map :global(canvas) { display: block; width: 100%; height: 100%; touch-action: none; }
+  .map :global(canvas) { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .tools { position: absolute; top: 12px; left: 12px; gap: 4px; padding: 6px; }
-  .tools button { display: flex; justify-content: space-between; gap: 10px; }
+  .tools button { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   kbd { font: inherit; color: var(--muted); }
   .bar { position: absolute; top: 12px; left: 50%; translate: -50% 0; display: flex; align-items: center; padding: 6px; }
   .bar .locked { background: #6b2f2f; border-color: #c96a6a; }
   aside { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 290px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
   aside > * { pointer-events: auto; }
-  aside section { overflow: auto; flex: 0 1 auto; min-height: 120px; }
+  aside section { grid-template-columns: minmax(0, 1fr); overflow: auto; flex: 0 1 auto; min-height: 120px; }
   .fold { align-self: flex-end; flex: none; background: var(--panel); border-color: var(--line); }
   .menu { position: absolute; width: 180px; padding: 5px; gap: 2px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.5); }
   .menu button { background: none; border-color: transparent; text-align: left; }
@@ -255,5 +274,23 @@
   .tip { position: absolute; padding: 3px 8px; border-radius: 5px; background: #18181c; border: 1px solid #4a4a54; pointer-events: none; }
   .notices { position: absolute; bottom: 20px; left: 50%; translate: -50% 0; display: grid; gap: 6px; justify-items: center; pointer-events: none; }
   .notices div { padding: 7px 14px; border-radius: 6px; background: #2b2b32; border: 1px solid #5a5a66; }
+  .touch { position: absolute; bottom: 12px; left: 12px; display: flex; gap: 6px; padding: 6px; }
+  .touch:not(:has(button)) { display: none; }
   .cover { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(12 12 14 / 0.85); font-size: 16px; padding: 20px; text-align: center; }
+
+  @media (pointer: coarse) {
+    kbd { display: none; }
+    .tools button, .touch button { justify-content: center; min-width: 44px; }
+    .tools, .touch, .bar { user-select: none; -webkit-user-select: none; }
+  }
+  @media (max-width: 900px) {
+    /* Tools move to the bottom, in reach of the thumbs. */
+    .tools { top: auto; bottom: 8px; left: 8px; max-width: calc(100% - 16px); display: flex; overflow-x: auto; }
+    .tools button { flex: none; }
+    .tools hr { flex: none; width: 0; height: 24px; align-self: center; border: 0; border-left: 1px solid var(--line); margin: 0 2px; }
+    .touch { bottom: 72px; left: 8px; }
+    .bar { top: 8px; left: 8px; translate: none; flex-wrap: wrap; max-width: calc(100% - 130px); }
+    aside { top: 8px; right: 8px; bottom: 72px; width: min(290px, calc(100% - 16px)); }
+    .notices { bottom: 132px; width: max-content; max-width: calc(100% - 16px); }
+  }
 </style>

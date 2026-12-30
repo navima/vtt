@@ -27,6 +27,13 @@ h2 { font-size: 13px; margin: 0; }
 .badge { font-size: 11px; border-radius: 4px; padding: 1px 5px; background: #3d3d47; }
 .badge.live { background: #2f6b45; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 2px 0; width: 100%; }
+@media (pointer: coarse) {
+  button, select, input:not([type='checkbox']), textarea { min-height: 40px; }
+  button.quiet { min-width: 36px; }
+  input[type='checkbox'] { width: 20px; height: 20px; flex: none; }
+  /* iOS zooms the page when a field with smaller text gets the focus. */
+  input, select, textarea { font-size: 16px; }
+}
 dialog { background: #18181c; color: inherit; border: 1px solid #4a4a54; border-radius: 8px; padding: 16px; width: min(560px, 90vw); }
 dialog::backdrop { background: rgb(0 0 0 / 0.55); }
 dialog form, dialog .content { display: grid; gap: 12px; }

@@ -41,7 +41,8 @@ type Drag =
   | { kind: 'token'; id: string; offset: Point; path: Point[]; x: number; y: number }
   | { kind: 'item'; of: 'objects' | 'lights'; id: string; offset: Point; x: number; y: number; moved: boolean; click: () => void }
   | { kind: 'draw'; stroke: string; unsent: number[]; sentAt: number }
-  | { kind: 'wall'; at: Point }
+  /** `at` is the corner set by pressing. Null when a finger is still choosing where the segment ends. */
+  | { kind: 'wall'; at: Point | null }
   | { kind: 'measure' | 'box'; from: Point; to: Point };
 
 /** Map and fog are drawn with at most this many pixels while the camera moves on a slow machine. */
@@ -62,11 +63,23 @@ const STROKE_BATCH_MS = 50;
 const HOLD_MS = 3000;
 /** Screen distance within which walls snap to the ends of others. */
 const WALL_SNAP_PIXELS = 14;
+/** A finger that moves less than this is tapping or holding, in CSS pixels. */
+const TOUCH_SLOP = 8;
+/** Holding a finger still for this long is a right click. */
+const LONG_PRESS_MS = 500;
+/** How far from a small thing a finger may land and still hit it: in CSS pixels, and at most this many cells. */
+const TOUCH_REACH = 18;
+const TOUCH_REACH_CELLS = 0.8;
+/** Names are shown this far above the finger, which would cover them otherwise. */
+const TOUCH_TIP_OFFSET = 75;
 const HIDDEN_TINT = 0xd9a6ff;
 
 export class MapView {
   tool: Tool = 'select';
   snap = true;
+  /** On-screen substitutes for holding Shift (DM only) and Alt. */
+  extend = false;
+  free = false;
   /** What the wall tool draws. */
   wallKind: Wall['kind'] = 'wall';
   /** DM only: draw lighting and fog as a translucent overlay. */
@@ -112,6 +125,14 @@ export class MapView {
   private pulses: { x: number; y: number; size: number; start: number }[] = [];
 
   private drag: Drag | null = null;
+  /** The pointer the drag belongs to. */
+  private dragPointer = 0;
+  /** Fingers on the map, in canvas pixels. */
+  private readonly touches = new Map<number, Point>();
+  /** A finger that has not yet shown whether it taps, holds, drags or is the first of two. */
+  private press: { e: PointerEvent; pixel: Point; at: Point; timer: number } | null = null;
+  /** Two fingers move the camera. Lasts until all are lifted, so that the last one does nothing else. */
+  private pinching = false;
   /** The wall being drawn: from the last corner to the pointer. */
   private chain: { from: Point; to: Point } | null = null;
   private hovered: string | null = null;
@@ -170,6 +191,7 @@ export class MapView {
     const { game } = this;
     if (opened) {
       this.drag = this.chain = null;
+      this.dropPress();
       this.previews.clear();
       if (game.scene.id !== this.openScene) {
         this.cameras.set(this.openScene, { ...this.camera });
@@ -329,6 +351,17 @@ export class MapView {
     this.tool = tool;
     this.chain = null;
     this.invalidate();
+  }
+
+  /** Whether a wall has been started and not finished. */
+  get drawingWall() {
+    return !!this.chain;
+  }
+
+  endWall() {
+    this.chain = null;
+    this.invalidate();
+    this.onUiChange();
   }
 
   /** Ends whatever is in progress. Returns whether there was anything. */
@@ -680,17 +713,26 @@ export class MapView {
       return [x / this.camera.scale + this.camera.x, y / this.camera.scale + this.camera.y];
     };
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Otherwise the browser takes a swipe for scrolling, and a tap on a button right after it only stops that.
+    canvas.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
     canvas.addEventListener('pointerdown', (e) => {
-      // A second button or finger must not replace a drag in progress.
+      if (e.pointerType === 'touch') return this.touchStart(canvas, e, pixel(e), cell(e));
+      // A pen or mouse wins against fingers, such as a resting palm.
+      if (this.touches.size) this.endTouch();
+      // A second button must not replace a drag in progress.
       if (this.drag) return;
       canvas.setPointerCapture(e.pointerId);
+      this.dragPointer = e.pointerId;
       this.hover(null, e);
       this.startDrag(e, pixel(e), cell(e));
       this.invalidate();
     });
     canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') {
+        if (!this.touchMove(e, pixel(e))) return;
+      } else if (this.drag && e.pointerId !== this.dragPointer) return;
       if (this.chain) {
-        this.chain.to = this.wallPoint(cell(e), e.altKey);
+        this.chain.to = this.wallPoint(cell(e), this.unsnapped(e));
         this.invalidate();
       }
       if (!this.drag) return this.hover(this.nameAt(cell(e)), e);
@@ -699,14 +741,17 @@ export class MapView {
     });
     canvas.addEventListener('pointerleave', (e) => this.hover(null, e));
     canvas.addEventListener('pointerup', (e) => {
-      this.endDrag(cell(e), e.altKey);
+      if (e.pointerType === 'touch') this.touchEnd(e);
+      if (e.pointerId !== this.dragPointer) return;
+      this.endDrag(cell(e), this.unsnapped(e));
       this.invalidate();
     });
-    canvas.addEventListener('pointercancel', () => {
-      if (this.drag?.kind === 'token') this.game.sendDrag(this.drag.id, null);
-      this.drag = null;
-      this.stateDirty = this.mapDirty = true;
-      this.invalidate();
+    canvas.addEventListener('pointercancel', (e) => {
+      if (this.touches.delete(e.pointerId)) {
+        this.dropPress();
+        if (!this.touches.size) this.pinching = false;
+      }
+      if (e.pointerId === this.dragPointer) this.abandonDrag();
     });
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -714,19 +759,136 @@ export class MapView {
     }, { passive: false });
   }
 
-  private hover(name: string | null, e: MouseEvent) {
+  private hover(name: string | null, e: PointerEvent) {
     if (name === this.hovered) return;
     this.hovered = name;
-    this.onHover(name, e.clientX, e.clientY);
+    this.onHover(name, e.clientX, e.clientY - (e.pointerType === 'touch' ? TOUCH_TIP_OFFSET : 0));
+  }
+
+  private unsnapped(e: MouseEvent) {
+    return e.altKey || this.free;
+  }
+
+  /** How far beside something this pointer may land and still hit it, in cells. */
+  private reach(e: PointerEvent) {
+    return e.pointerType === 'touch' ? Math.min(TOUCH_REACH_CELLS, (TOUCH_REACH * devicePixelRatio) / this.camera.scale) : 0;
+  }
+
+  /** Nothing happens on the first contact, because a second finger may follow. */
+  private touchStart(canvas: HTMLCanvasElement, e: PointerEvent, pixel: Point, at: Point) {
+    // A mouse or pen is at work.
+    if (this.drag && !this.touches.has(this.dragPointer)) return;
+    canvas.setPointerCapture(e.pointerId);
+    this.touches.set(e.pointerId, pixel);
+    this.hover(null, e);
+    if (this.touches.size > 1) {
+      this.dropPress();
+      if (this.drag) this.abandonDrag();
+      this.pinching = true;
+      return;
+    }
+    this.press = { e, pixel, at, timer: window.setTimeout(() => this.longPress(), LONG_PRESS_MS) };
+  }
+
+  /** Returns whether the finger is dragging something. */
+  private touchMove(e: PointerEvent, pixel: Point): boolean {
+    if (!this.touches.has(e.pointerId)) return false;
+    if (this.pinching) {
+      const [x0, y0, spread0] = this.fingers();
+      this.touches.set(e.pointerId, pixel);
+      const [x, y, spread] = this.fingers();
+      this.panBy(x0 - x, y0 - y);
+      if (spread0 > 0 && spread > 0) this.zoomAt(x, y, spread / spread0);
+      return false;
+    }
+    this.touches.set(e.pointerId, pixel);
+    if (this.press) {
+      const { pixel: [x, y] } = this.press;
+      if (Math.hypot(pixel[0] - x, pixel[1] - y) < TOUCH_SLOP * devicePixelRatio) return false;
+      this.hover(null, e);
+      this.beginPress();
+    }
+    return !!this.drag;
+  }
+
+  private touchEnd(e: PointerEvent) {
+    if (!this.touches.delete(e.pointerId)) return;
+    // A tap is a drag that ends where it began. The caller ends it.
+    if (this.press) this.beginPress();
+    if (!this.touches.size) this.pinching = false;
+  }
+
+  /** Middle of the fingers and their mean distance from it. */
+  private fingers(): [number, number, number] {
+    const all = [...this.touches.values()];
+    const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / all.length;
+    const x = mean(all.map((p) => p[0])), y = mean(all.map((p) => p[1]));
+    return [x, y, mean(all.map((p) => Math.hypot(p[0] - x, p[1] - y)))];
+  }
+
+  private beginPress() {
+    const { e, pixel, at } = this.press!;
+    this.dropPress();
+    this.dragPointer = e.pointerId;
+    this.startDrag(e, pixel, at);
+    this.invalidate();
+  }
+
+  private dropPress() {
+    clearTimeout(this.press?.timer);
+    this.press = null;
+  }
+
+  private longPress() {
+    const { e, at } = this.press!;
+    // Someone may well hesitate before drawing or measuring.
+    if (this.tool === 'draw' || this.tool === 'measure') return;
+    if (this.game.role === 'dm') {
+      this.dropPress();
+      this.rightClick(at, e.clientX, e.clientY, this.reach(e));
+      this.invalidate();
+    } else {
+      // The finger can still go on to drag.
+      this.hover(this.nameAt(at), e);
+    }
+  }
+
+  private endTouch() {
+    this.dropPress();
+    if (this.drag && this.touches.has(this.dragPointer)) this.abandonDrag();
+    this.touches.clear();
+    this.pinching = false;
+  }
+
+  /** Ends the drag without its effect. */
+  private abandonDrag() {
+    const d = this.drag;
+    this.drag = null;
+    if (d?.kind === 'token') this.game.sendDrag(d.id, null);
+    else if (d?.kind === 'draw') this.endStroke(d);
+    else if (d?.kind === 'wall' && this.chain) {
+      // Without a mouse pointer to follow, a corner set by this very drag would be left behind.
+      if (d.at) this.chain = null;
+      else this.chain.to = this.chain.from;
+      this.onUiChange();
+    }
+    this.stateDirty = this.mapDirty = true;
+    this.invalidate();
+  }
+
+  private endStroke(d: Extract<Drag, { kind: 'draw' }>) {
+    this.annotate(d.stroke, [], 0, true);
+    this.game.sendStroke(d.stroke, rounded(d.unsent), true);
   }
 
   private startDrag(e: PointerEvent, [px, py]: Point, at: Point) {
     const { game } = this;
     const dm = game.role === 'dm';
+    const extend = e.shiftKey || (dm && this.extend);
     const pan = (click: (() => void) | null): Drag => ({ kind: 'pan', x: px, y: py, moved: false, click });
     if (e.button !== 0) {
       const { clientX, clientY } = e;
-      this.drag = pan(e.button === 2 ? () => this.rightClick(at, clientX, clientY) : null);
+      this.drag = pan(e.button === 2 ? () => this.rightClick(at, clientX, clientY, 0) : null);
       return;
     }
     switch (this.tool) {
@@ -743,16 +905,23 @@ export class MapView {
         return;
       }
       case 'measure': {
-        const from = this.snapPoint(at, 1, e.altKey);
+        const from = this.snapPoint(at, 1, this.unsnapped(e));
         this.drag = { kind: 'measure', from, to: from };
         return;
       }
       case 'wall': {
         if (!dm) break;
-        const to = this.wallPoint(at, e.altKey);
+        const to = this.wallPoint(at, this.unsnapped(e));
+        if (this.chain && e.pointerType === 'touch') {
+          // A finger has no pointer to aim with beforehand, so the segment ends where it is lifted.
+          this.chain.to = to;
+          this.drag = { kind: 'wall', at: null };
+          return;
+        }
         if (this.chain) this.addWall(to);
         else this.chain = { from: to, to };
         this.drag = { kind: 'wall', at: to };
+        this.onUiChange();
         return;
       }
       case 'token':
@@ -761,28 +930,28 @@ export class MapView {
       case 'arrival': {
         if (!dm) break;
         const what = this.tool;
-        this.drag = pan(() => this.onPlace(what, this.snapPoint(at, 1, e.altKey)));
+        this.drag = pan(() => this.onPlace(what, this.snapPoint(at, 1, this.unsnapped(e))));
         return;
       }
     }
 
-    const token = this.tokenAt(at);
+    const hit = dm ? this.hitAt(at, this.reach(e)) : null;
+    const token = dm ? (hit?.kind === 'tokens' ? game.scene.tokens.get(hit.id) : undefined) : this.tokenAt(at) ?? this.tokenNear(at, this.reach(e));
     if (token && game.canMove(token.id)) {
-      if (e.shiftKey || !this.selection.has(token.id)) this.select(token.id, e.shiftKey);
+      if (extend || !this.selection.has(token.id)) this.select(token.id, extend);
       this.previews.delete(token.id);
       this.drag = { kind: 'token', id: token.id, offset: [token.x - at[0], token.y - at[1]], path: [[token.x, token.y]], x: token.x, y: token.y };
       return;
     }
     if (token && game.role === 'player' && !game.campaign.playerMovement && game.campaign.grants.get(token.id)?.includes(game.seat)) this.onNotice('Movement locked');
     if (dm) {
-      const hit = this.hitAt(at);
-      const click = () => this.clickMap(hit, e.shiftKey);
+      const click = () => this.clickMap(hit, extend);
       if (hit?.kind === 'objects' || hit?.kind === 'lights') {
         const item = game.scene[hit.kind].get(hit.id)!;
         this.drag = { kind: 'item', of: hit.kind, id: hit.id, offset: [item.x - at[0], item.y - at[1]], x: item.x, y: item.y, moved: false, click };
         return;
       }
-      if (e.shiftKey && !hit) {
+      if (extend && !hit) {
         this.drag = { kind: 'box', from: at, to: at };
         return;
       }
@@ -817,14 +986,14 @@ export class MapView {
       case 'wall':
         return;
       case 'measure':
-        d.to = this.snapPoint(at, 1, e.altKey);
+        d.to = this.snapPoint(at, 1, this.unsnapped(e));
         return;
       case 'box':
         d.to = at;
         return;
       case 'item': {
         const size = d.of === 'objects' ? this.game.scene.objects.get(d.id)?.size ?? 1 : 1;
-        const [x, y] = this.snapPoint([at[0] + d.offset[0], at[1] + d.offset[1]], size, e.altKey);
+        const [x, y] = this.snapPoint([at[0] + d.offset[0], at[1] + d.offset[1]], size, this.unsnapped(e));
         if (!d.moved && Math.hypot(x - d.x, y - d.y) < 0.15) return;
         d.moved = true;
         d.x = x;
@@ -836,7 +1005,7 @@ export class MapView {
       case 'token': {
         const token = this.game.scene.tokens.get(d.id);
         if (!token) return;
-        const [x, y] = this.snapPoint([at[0] + d.offset[0], at[1] + d.offset[1]], token.size, e.altKey);
+        const [x, y] = this.snapPoint([at[0] + d.offset[0], at[1] + d.offset[1]], token.size, this.unsnapped(e));
         if (x === d.x && y === d.y) return;
         d.x = x;
         d.y = y;
@@ -862,13 +1031,11 @@ export class MapView {
         if (!d.moved) d.click?.();
         return;
       case 'draw':
-        this.annotate(d.stroke, [], 0, true);
-        this.game.sendStroke(d.stroke, rounded(d.unsent), true);
-        return;
+        return this.endStroke(d);
       case 'wall': {
         // Pressing, dragging and releasing draws a segment too.
         const to = this.wallPoint(at, free);
-        if (Math.hypot(to[0] - d.at[0], to[1] - d.at[1]) > 0.3) this.addWall(to);
+        if (!d.at || Math.hypot(to[0] - d.at[0], to[1] - d.at[1]) > 0.3) this.addWall(to);
         return;
       }
       case 'measure':
@@ -945,10 +1112,7 @@ export class MapView {
     if (!this.chain) return;
     const [x1, y1] = this.chain.from, [x2, y2] = to;
     // Clicking the same place again finishes the wall.
-    if (Math.hypot(x2 - x1, y2 - y1) < 0.05) {
-      this.chain = null;
-      return;
-    }
+    if (Math.hypot(x2 - x1, y2 - y1) < 0.05) return this.endWall();
     this.game.edit({ type: 'items.added', kind: 'walls', items: [{ id: newId(), x1, y1, x2, y2, kind: this.wallKind, open: false, hidden: false }] });
     this.chain = { from: to, to };
   }
@@ -966,19 +1130,31 @@ export class MapView {
     return hit;
   }
 
+  /** The closest token whose edge is within reach. */
+  private tokenNear([x, y]: Point, reach: number): Token | undefined {
+    let hit: Token | undefined;
+    for (const t of this.game.scene.tokens.values()) {
+      const d = Math.hypot(t.x - x, t.y - y) - t.size * 0.5;
+      if (d >= reach || !this.tokenSprites.get(t.id)?.renderable) continue;
+      reach = d;
+      hit = t;
+    }
+    return hit;
+  }
+
   private objectAt([x, y]: Point): MapObject | undefined {
     let hit: MapObject | undefined;
     for (const o of this.game.scene.objects.values()) if (Math.hypot(o.x - x, o.y - y) < o.size * 0.45) hit = o;
     return hit;
   }
 
-  /** What the DM can click on here. */
-  private hitAt(at: Point): Hit | null {
+  /** What the DM can click on here. Small things count from further away with a larger reach. */
+  private hitAt(at: Point, reach: number): Hit | null {
     const [x, y] = at;
     const { scene } = this.game;
     const token = this.tokenAt(at);
     if (token) return { kind: 'tokens', id: token.id };
-    for (const l of scene.lights.values()) if (!l.carrier && Math.hypot(l.x - x, l.y - y) < 0.35) return { kind: 'lights', id: l.id };
+    for (const l of scene.lights.values()) if (!l.carrier && Math.hypot(l.x - x, l.y - y) < Math.max(0.35, reach)) return { kind: 'lights', id: l.id };
     const object = this.objectAt(at);
     if (object) return { kind: 'objects', id: object.id };
     let best = 0.3;
@@ -987,12 +1163,13 @@ export class MapView {
       const dx = w.x2 - w.x1, dy = w.y2 - w.y1;
       const t = Math.min(1, Math.max(0, ((x - w.x1) * dx + (y - w.y1) * dy) / (dx * dx + dy * dy || 1)));
       // Doors are used all the time during play, so they win against the walls next to them.
-      const d = Math.hypot(w.x1 + dx * t - x, w.y1 + dy * t - y) - (w.kind === 'door' ? 0.15 : 0);
+      const d = Math.hypot(w.x1 + dx * t - x, w.y1 + dy * t - y) - (w.kind === 'door' ? Math.max(0.15, reach - 0.3) : 0);
       if (d >= best) continue;
       best = d;
       hit = { kind: 'walls', id: w.id };
     }
-    return hit;
+    const near = hit ? undefined : this.tokenNear(at, reach);
+    return near ? { kind: 'tokens', id: near.id } : hit;
   }
 
   /** Name for the tooltip. Players learn nothing about what they cannot see. */
@@ -1034,13 +1211,10 @@ export class MapView {
     this.select(hit?.id ?? null, shift);
   }
 
-  private rightClick(at: Point, x: number, y: number) {
-    if (this.chain) {
-      this.chain = null;
-      return;
-    }
+  private rightClick(at: Point, x: number, y: number, reach: number) {
+    if (this.chain) return this.endWall();
     if (this.game.role !== 'dm') return;
-    const hit = this.hitAt(at);
+    const hit = this.hitAt(at, reach);
     if (hit && !this.selection.has(hit.id)) this.select(hit.id, false);
     this.onMenu(x, y, hit);
   }

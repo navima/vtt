@@ -91,6 +91,16 @@ Hidden things are hidden on screen only. A player who inspects the program in th
 | Q, E | Rotate the selected token |
 | Esc | End the current action, then the tool, then the selection |
 
+On a touchscreen:
+
+| Gesture | Action |
+|---|---|
+| Tap, drag with one finger | Like clicking and dragging with the mouse |
+| Two fingers | Pan and zoom with any tool. Also takes back a drag in progress |
+| Hold | Menu for the DM, name of a token or object for others |
+
+Buttons for rotating, turning off snapping, ending a wall and selecting several things appear on devices with a touchscreen. When drawing walls, each segment ends where you lift the finger.
+
 For the DM:
 
 | Input | Action |

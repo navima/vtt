@@ -31,8 +31,8 @@ const check = (name, ok, detail = '') => {
 };
 const errors = [];
 let page;
-async function open(name, link) {
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+async function open(name, link, settings) {
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, ...settings });
   const p = await context.newPage();
   p.setDefaultTimeout(4000);
   p.on('pageerror', (e) => errors.push(`${name}: ${e.stack}`));
@@ -215,6 +215,86 @@ try {
   await click(dm, 9.5, 7.5, { button: 'right' });
   await dm.getByRole('menuitem', { name: 'Duplicate' }).click();
   await until('and duplicates an object', player, () => game.scene.objects.size === 2);
+
+  // Touchscreen: the DM on a phone
+  const phone = await open('phone', `${origin}/join#${store.createInvite(store.dmSeat(campaign))}`, { viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await phone.evaluate(() => view.centreOn(7.5, 7.5, 50));
+  await settle(phone);
+  const cdp = await phone.context().newCDPSession(phone);
+  const fingers = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  const spot = async (x, y) => (await at(phone, x, y)).map((v) => v / 2);
+  const tap = async (x, y) => { await fingers('touchStart', await spot(x, y)); await fingers('touchEnd'); };
+  const swipe = async (from, to) => {
+    const [a, b] = [await spot(...from), await spot(...to)];
+    await fingers('touchStart', a);
+    for (let i = 1; i <= 6; i++) await fingers('touchMove', a.map((v, k) => v + ((b[k] - v) * i) / 6));
+    await fingers('touchEnd');
+  };
+  const camera = () => phone.evaluate(() => ({ ...view.camera }));
+  await shot(phone, 'e2e-9-phone');
+  check('the side panel starts folded on a phone', (await button(phone, 'Show panel').count()) === 1);
+
+  await swipe([6.5, 9.5], [7.5, 9.5]);
+  await until('a finger moves a token', phone, () => [...game.scene.tokens.values()].some((t) => t.name === 'Mira' && t.x === 7.5));
+  await button(phone, 'Rotate right').tap();
+  await until('a button rotates it', phone, () => [...game.scene.tokens.values()].some((t) => t.name === 'Mira' && t.rotation === 45));
+  await swipe([7.5, 9.5], [6.5, 9.5]);
+  await until('and it can be moved back', player, () => [...game.scene.tokens.values()].some((t) => t.name === 'Mira' && t.x === 6.5));
+
+  const before = await camera();
+  await fingers('touchStart', [150, 400]);
+  await fingers('touchStart', [150, 400], [250, 400]);
+  for (let i = 1; i <= 5; i++) await fingers('touchMove', [150 - i * 10, 400], [250 + i * 10, 400]);
+  await fingers('touchEnd');
+  const after = await camera();
+  check('two fingers zoom about their middle', Math.abs(after.scale / before.scale - 2) < 0.01 && Math.abs(before.x + 400 / before.scale - after.x - 400 / after.scale) < 0.02, { before, after });
+
+  // A second finger takes a drag back
+  await phone.evaluate(() => view.centreOn(7.5, 7.5, 50));
+  const [from, to] = [await spot(6.5, 9.5), await spot(8.5, 9.5)];
+  await fingers('touchStart', from);
+  await fingers('touchMove', to);
+  check('a finger drags', await phone.evaluate(() => view.drag?.kind === 'token'));
+  await fingers('touchStart', to, [to[0] + 60, to[1]]);
+  await fingers('touchEnd');
+  await phone.waitForTimeout(100);
+  check('a second finger takes the drag back', await phone.evaluate(() => !view.drag && !view.pinching && !view.touches.size && [...game.scene.tokens.values()].some((t) => t.name === 'Mira' && t.x === 6.5)));
+
+  // Holding is a right click
+  await phone.evaluate(() => view.centreOn(7.5, 7.5, 50));
+  await fingers('touchStart', await spot(9.5, 7.5));
+  await phone.getByRole('menuitem', { name: 'Duplicate' }).waitFor();
+  await fingers('touchEnd');
+  check('holding opens the menu, and lifting the finger leaves it open', await phone.getByRole('menuitem', { name: 'Duplicate' }).isVisible());
+  await shot(phone, 'e2e-10-phone-menu');
+  await tap(8.5, 5.5);
+  await phone.getByRole('menuitem', { name: 'Duplicate' }).waitFor({ state: 'detached' });
+
+  // Walls: a tap, a drag, and pinching in between
+  const walls = await phone.evaluate(() => game.scene.walls.size);
+  await button(phone, /^Walls/).tap();
+  await tap(6, 5);
+  await fingers('touchStart', [150, 400]);
+  await fingers('touchStart', [150, 400], [250, 400]);
+  await fingers('touchEnd');
+  check('two fingers draw no wall', await phone.evaluate((n) => game.scene.walls.size === n && view.drawingWall, walls));
+  await tap(8, 5);
+  await swipe([8.5, 5.5], [8, 6]);
+  await shot(phone, 'e2e-11-phone-walls');
+  await button(phone, 'End wall').tap();
+  await until('walls are drawn by finger', phone, (n) => game.scene.walls.size === n + 2 && !view.drawingWall
+    && [...game.scene.walls.values()].slice(-2).map((w) => [w.x1, w.y1, w.x2, w.y2].join()).join(' ') === '6,5,8,5 8,5,8,6', walls);
+  await button(phone, /^Move/).tap();
+
+  await button(phone, 'Multi-select').tap();
+  await swipe([5.5, 4.5], [8.7, 6.7]);
+  await until('several things are selected by dragging', phone, () => view.selection.size === 2);
+  await phone.evaluate(() => view.deleteSelection());
+  await until('and the walls are gone again', player, (n) => game.scene.walls.size === n, walls);
+  await button(phone, 'Show panel').tap();
+  await shot(phone, 'e2e-12-phone-panel');
+  check('the panel fits its content', await phone.evaluate(() => [...document.querySelectorAll('aside section')].every((s) => s.scrollWidth <= s.clientWidth)));
+  await phone.context().close();
 
   // Switching during a drag
   await player.mouse.move(...(await at(player, 6.5, 9.5)));
