@@ -1,6 +1,6 @@
 # Virtual Tabletop: Design Document
 
-Status: agreed, version 1.0, 2026-12-30
+Status: agreed, version 1.1, 2026-12-30. Milestone 1 is built; section 3 has its first measurements.
 
 ## 1. Summary
 
@@ -82,6 +82,20 @@ Reference client: a five-year-old laptop with integrated graphics at 1080p. Late
 | Initial JavaScript, compressed | 350 KB |
 
 Automated benchmarks check the vision and frame budgets against a fixed scene at design scale (section 11).
+
+### Milestone 1 measurements
+
+Worst p95 across three design-scale scenes (rooms, open field, field at night) at 1080p in Edge, 2026-12-30. The machine has a Ryzen 7 7700. The second column uses its integrated GPU and a CPU slowed four times by the browser, as an approximation of the reference laptop.
+
+| Metric | Budget | RX 6750 XT | Integrated GPU, CPU 4x slower |
+|---|---|---|---|
+| Frame interval (100 Hz display) | 16 ms | 10.3 ms | 10.2 ms |
+| Visibility polygon | 2 ms | 0.5 ms | 1.6 ms |
+| Door change, including exploration and token visibility | 24 ms | 5.0 ms | 18.6 ms |
+| All polygons on scene load | 60 ms | 7.8 ms | 30.2 ms |
+| Light and vision masks on the GPU | 3 ms | 0.6 ms | 2.1 ms |
+
+Not yet measured: real reference hardware, other browsers, real map images, and everything that involves the network.
 
 ## 4. Architecture
 
@@ -259,16 +273,17 @@ The visual difference between low light, darkvision and explored areas must be o
 
 Viewers and lights use the same algorithm, because both ask which points are reachable from an origin:
 
-1. A uniform grid index returns the walls within the radius.
-2. An angular sweep over their endpoints produces a visibility polygon in O(n log n).
+1. Walls are split where they cross, once per wall edit, because the sweep needs segments that meet only at their ends.
+2. A bounding-box check picks the walls within the radius. At this scale a plain scan is fast enough without a spatial index.
+3. An angular sweep over their endpoints produces a visibility polygon in O(n log n).
 
 Polygons are cached per origin. A token that both sees and carries a light needs only one polygon, clipped to each radius. A wall or door change recomputes only the origins whose radius reaches it. Changing the ambient level or switching a light needs no new polygons unless that light has none cached. Changing the rule set needs none at all, only new masks.
 
-The sweep orders endpoints by cross products rather than trigonometric functions, whose results can differ between JavaScript engines. This keeps server and client results aligned.
+The sweep orders endpoints by an angle substitute built from basic arithmetic rather than trigonometric functions, whose results can differ between JavaScript engines. This keeps server and client results aligned.
 
 ### Combining light and vision
 
-The GPU combines the polygons in two passes, run only when something changes:
+The GPU combines the polygons in two passes at half the screen resolution. They run when vision, lighting or the camera changes. Covering only the screen, instead of the whole map, keeps edges sharp at every zoom level and memory use independent of map size:
 
 1. **Light mask.** Clear to the ambient level, then draw each active light's polygon, keeping the highest value per pixel.
 2. **Vision mask.** Draw each viewer's polygon. For each pixel, read the light mask, apply that viewer's senses through the rule-set table and keep the highest result. A second channel records the level without darkvision, which tells the final shader where to remove colour.
@@ -277,7 +292,7 @@ Token visibility and explored areas are calculated on the CPU from the same poly
 
 ### Explored areas
 
-Explored state is a bitmap per scene with 8 samples per grid cell side, capped at 2048 × 2048 samples (512 KB). Whatever becomes visible to the party is added to it, whether the cause is a move, a door, a light or a change in ambient level or rule set. Areas in darkness that nobody can perceive are not added.
+Explored state is a bitmap per scene with 8 samples per grid cell side, capped at 2048 × 2048 samples (512 KB). Whatever becomes visible to the party is added to it, whether the cause is a move, a door, a light or a change in ambient level or rule set. Areas in darkness that nobody can perceive are not added. Only the viewers and lights that changed are processed.
 
 For a committed move of a viewer or light-carrying token, visibility is sampled once per cell along the path. A carried light moves with each sample, so it also reveals areas to the other viewers as it passes.
 
@@ -294,13 +309,13 @@ Layers, bottom to top:
 1. Map tiles
 2. Grid
 3. Objects and door markers
-4. Tokens
-5. Lighting and fog
+4. Lighting and fog
+5. Tokens
 6. Walls, light sources and hidden items (DM only)
 7. Annotations, selection and measurement
 
 - **Map tiles.** An 8192 × 8192 image takes 256 MB as an uncompressed texture, so maps are not loaded whole. On upload, the server cuts them into 512 px WebP tiles at several zoom levels. The client loads what the viewport needs and evicts the least recently used tiles.
-- **Lighting and fog.** The light and vision masks (section 6) are drawn at half resolution, and only when vision or lighting changes. One final shader pass combines the vision mask with the explored bitmap and softens the edges. Panning costs no vision work.
+- **Lighting and fog.** The light and vision masks (section 6) are drawn at half the screen resolution, and only when vision, lighting or the camera changes. One final shader pass combines the vision mask with the explored bitmap and softens the edges. Panning redraws the masks on the GPU but recomputes no polygons. Tokens are drawn above the fog, dimmed or greyed as a whole, so that they are never cut at its edge.
 - **Render on demand.** Frames are drawn only when something changes, which saves battery during long sessions.
 - **UI isolation.** The canvas reads the scene store directly. Pointer movement never triggers a Svelte update.
 

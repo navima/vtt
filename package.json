@@ -1,0 +1,22 @@
+{
+  "name": "vtt",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @vtt/client",
+    "build": "npm run build -w @vtt/client",
+    "test": "node scripts/test.mjs",
+    "check": "tsc --noEmit --runExternalCode -p .",
+    "smoke": "npm run smoke -w @vtt/client",
+    "bench": "npm run bench -w @vtt/client --"
+  },
+  "devDependencies": {
+    "@sveltejs/ts-content-mapper": "^0.2.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
