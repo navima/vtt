@@ -1,0 +1,491 @@
+# Virtual Tabletop: Design Document
+
+Status: agreed, version 1.0, 2026-12-30
+
+## 1. Summary
+
+A self-hosted web application for running tabletop RPG sessions on a shared battle map. The DM controls the scene, players move the tokens they have been granted (when the DM allows movement) and draw temporary annotations, and spectators watch. Fog of war is driven by line of sight and lighting, and is shared by the whole party.
+
+One TypeScript server process holds the authoritative state. Clients hold a full copy of the active scene, compute vision locally and render on the GPU. "Performance" here means smooth rendering and low perceived latency; server throughput is not a design driver.
+
+### Terminology
+
+- **Token**: a character or creature piece on the map. The word is never used for credentials.
+- **Object**: a non-creature item on the map, such as a trap, chest or clue.
+- **Scene**: one map with its own grid, walls, lights, objects, tokens and exploration. A campaign has many scenes.
+- **Seat**: a participant's persistent identity in a campaign, with a role of DM, player or spectator.
+- **Invite**: a secret link that admits someone to a seat.
+- **Viewer**: a token that grants vision to the party.
+- **Party vision**: the union of what all viewers can see, after lighting and darkvision.
+
+## 2. Scope
+
+### Requirements
+
+| # | Requirement |
+|---|---|
+| R1 | Fog of war follows line of sight, and all players share one fog state |
+| R2 | Client-server architecture; the server is authoritative for all writes |
+| R3 | Players join by invite |
+| R4 | The DM grants each player control of specific tokens |
+| R5 | Initiative tracker |
+| R6 | Separate DM, player and spectator views |
+| R7 | Players can draw annotations but cannot otherwise edit the scene |
+| R8 | DM actions reach all clients in near real time |
+| R9 | Scenes have bright light, low light and darkness, with light sources and darkvision |
+| R10 | Light and vision rules can be switched between D&D 5e and Pathfinder 2e, per campaign or per scene |
+| R11 | The DM can turn player movement on and off during play |
+| R12 | Objects, tokens and doors can be hidden, and the DM can reveal them to players |
+| R13 | A campaign holds multiple maps, and the DM can switch between them |
+
+R4 and R7 are read together as follows: while player movement is on, a player may move and rotate tokens granted to them. Players may also draw annotations. They cannot interact with the world (doors, lights, objects) or with initiative in any way.
+
+### Not in v1
+
+- Directional (cone) lights, coloured light and magical darkness
+- Hex grids
+- Character sheets, dice, rules automation, chat, audio and video
+- Splitting the party across maps; all players see the same scene
+- Persistent drawings
+- Hosted multi-tenant operation or more than one server process
+- Protection against players who inspect their own client (see section 8)
+
+### Design scale
+
+| Dimension | Target |
+|---|---|
+| Concurrent sessions per server | 5 |
+| Clients per session | 1 DM, 8 players, 10 spectators |
+| Tokens per scene | 200, of which 8 are viewers |
+| Light sources per scene | 32 |
+| Objects per scene | 200 |
+| Scenes per campaign | 100 |
+| Wall segments per scene | 1,000 |
+| Map image | up to 16,000 px per side |
+
+## 3. Performance budgets
+
+Reference client: a five-year-old laptop with integrated graphics at 1080p. Latency figures assume a 50 ms round trip between each client and the server.
+
+| Metric | Budget |
+|---|---|
+| Pan, zoom and token drag at design scale | 60 fps; 16 ms frame at p95 |
+| Response to a user's own input | next frame |
+| Committed DM action visible on other clients | 100 ms at p95 |
+| Live drag movement visible on other clients | 200 ms at p95 |
+| Visibility polygon for one viewer or light | 2 ms at p95 |
+| Door change affecting 8 viewers and 8 lights | 24 ms at p95 |
+| All viewers and lights, on scene load | 60 ms at p95 |
+| GPU time to redraw light and vision masks | 3 ms at p95 |
+| Joining a scene until interactive, 20 Mbps connection | 3 s |
+| Switching to a preloaded scene until interactive | 1 s at p95 |
+| Initial JavaScript, compressed | 350 KB |
+
+Automated benchmarks check the vision and frame budgets against a fixed scene at design scale (section 11).
+
+## 4. Architecture
+
+```mermaid
+flowchart LR
+    subgraph Browser
+        UI[UI panels<br/>Svelte] --> Store[Scene store]
+        Store --> Canvas[Map renderer<br/>PixiJS]
+        Store --> Net[Connection]
+    end
+    subgraph Server[Server process]
+        WS[WebSocket gateway] --> Room[Session room<br/>one per campaign]
+        HTTP[HTTP: app, invites,<br/>uploads, tiles]
+        Room --> DB[(SQLite)]
+        HTTP --> DB
+        HTTP --> Files[(Asset files)]
+    end
+    Net <-->|commands, events| WS
+    Browser -->|load, upload| HTTP
+```
+
+| Layer | Choice | Reason |
+|---|---|---|
+| Language | TypeScript throughout | Vision geometry, state changes and message types are written once |
+| Server | Node.js LTS, Fastify, `ws` | Mature, small, sufficient for the scale |
+| Storage | SQLite via `better-sqlite3`, plus files on disk | Nothing separate to run; backup is a directory copy |
+| Image processing | `sharp` | Map tiling and re-encoding |
+| Rendering | PixiJS | Batched GPU sprites with custom shaders and render targets for fog |
+| UI | Svelte | Small runtime; panels only, never the canvas |
+| Validation | Zod | One schema yields both runtime checks and types |
+
+The repository is a workspace with three packages:
+
+- `shared`: message schemas, permission rules, the state reducer, and vision geometry. No DOM or Node dependencies.
+- `server`: gateway, rooms, persistence and assets.
+- `client`: renderer, tools and UI.
+
+### The shared reducer
+
+All durable state changes go through one pure function in `shared`:
+
+```ts
+applyEvent(scene: SceneState, event: SceneEvent): SceneState
+```
+
+The server and every client apply the same events in the same order, so they reach the same state. Explored areas follow the same rule, although clients may finish computing them a few frames later (section 6). The server alone decides which events exist.
+
+## 5. Real-time replication
+
+Each client has one WebSocket. JSON is used for all messages; payloads at this scale are small, and it can be debugged in the browser. A binary format is worth adding only if profiling shows a need.
+
+### Message classes
+
+| Class | Examples | Ordered and stored | May be dropped |
+|---|---|---|---|
+| Command (client to server) | `token.move`, `door.toggle`, `object.reveal`, `scene.activate` | n/a | No |
+| Event (server to clients) | `token.moved`, `door.toggled`, `object.revealed`, `scene.activated` | Yes, with sequence number | No |
+| Transient (relayed) | drag previews, annotation points | No | Yes |
+
+### Command flow
+
+1. The client assigns a command ID, applies the change locally and sends the command.
+2. The server validates the schema, checks permission and rules, commits to SQLite, then broadcasts an event with the next sequence number of its stream.
+3. The originating client matches the command ID and drops its local prediction in favour of the event.
+4. If the command is rejected, only the originator is told, and it rolls the prediction back.
+
+A room processes commands one at a time. If two people move the same token, the later command wins.
+
+### Event streams
+
+Each client follows two streams, each with its own sequence numbers:
+
+- the **campaign** stream: seats, grants, initiative, settings and the active scene
+- one **scene** stream: everything on that map
+
+Players and spectators always follow the active scene. The DM follows whichever scene is open in the editor. Separate numbering means that DM edits to an inactive scene leave no gaps in what players receive.
+
+### Live dragging
+
+While a token is dragged, its position is sent as a transient message at 20 Hz, and receivers interpolate between positions. Dropping the token sends a `token.move` command with the path. Drag previews do not change fog or lighting: both update only when the move is committed, so nobody can scout by dragging a token around and cancelling.
+
+### Joining and reconnecting
+
+- On connect, the client sends the server epoch, its current scene and the last sequence number it saw in each stream. The epoch is a random value generated at each server start.
+- If the epoch and scene match and each gap is within that stream's last 1,000 events, the server replays the missing events. Otherwise it sends a full snapshot.
+- The snapshot and later events share one connection, so nothing can fall between them.
+- Unacknowledged commands are discarded on reconnect, and the user sees the authoritative state.
+
+### Slow clients
+
+The server checks each socket's send buffer. Above 64 KB it skips transient messages for that client. Above 4 MB it closes the connection, and the client reconnects and resynchronises. One slow client therefore cannot delay the others.
+
+### Multiple maps
+
+Exactly one scene per campaign is active. The DM has a scene list for creating, duplicating, reordering and deleting scenes, and can open and edit any of them without players noticing.
+
+**Switching.** Activating a scene sends players and spectators its snapshot, and their view changes as soon as the visible tiles have loaded. Drags and annotations in progress are cancelled. To avoid a wait, the DM can mark a scene as "up next": clients then fetch its low-resolution tiles in the background. This happens without any notice to players.
+
+**What stays with a scene.** Token positions, exploration, doors, lights and revealed objects are all saved per scene, so returning to a map restores it as it was left.
+
+**Moving the party.** Each scene has an arrival point. When activating a scene, the DM can bring selected tokens along; all granted tokens are preselected. They are placed around the arrival point and keep their identity, grants, attached lights and initiative entries. The move and the switch are one command, so players never see an intermediate state.
+
+Initiative belongs to the campaign and continues across a switch. An entry whose token is on another map stays in the list without a map highlight.
+
+## 6. Vision, lighting and fog of war
+
+A point is visible to the party when some viewer has an unobstructed line to it **and** perceives enough light there. This section defines both halves, then how they are computed.
+
+### Walls
+
+A wall is a line segment of one of these types:
+
+| Type | Blocks sight and light | Blocks player movement |
+|---|---|---|
+| Wall | Yes | Yes |
+| Door, closed | Yes | Yes |
+| Door, open | No | No |
+| Window | No | Yes |
+
+Walls are never drawn for players, since the map image already shows them. Doors appear as small markers. A secret door has no marker for players until the DM reveals it. Only the DM opens doors.
+
+### Light levels
+
+There are three levels: **bright**, **low light** and **darkness**. Each scene has an ambient level, such as bright for daylight or darkness for a dungeon.
+
+A light source has a bright radius and a larger low-light radius, both in cells, and can be switched on or off. It is either placed on the map or attached to a token, in which case it moves with the token. Walls block its light, so a torch does not light the next room.
+
+The level at a point is the highest of the ambient level and every light reaching it. Lights do not add up: two overlapping low-light areas remain low light. This is the same in both rule sets.
+
+A light attached to a hidden token or object is treated as off until its carrier is revealed, so that it does not give the carrier away. For a glow with no visible source, the DM places a free-standing light.
+
+Only the DM can create, change or switch lights, including those attached to a player's token.
+
+### Viewers and rule sets
+
+The campaign has a default rule set, D&D 5e or Pathfinder 2e. Each scene either inherits it or overrides it. The DM can change either setting during play, and vision updates for everyone.
+
+A viewer has these senses:
+
+- **Sight radius**, in cells: how far it can see at all. Unlimited by default; zero means blind.
+- **Darkvision radius**, in cells: none, a distance or unlimited.
+- **Low-light vision**, yes or no. Used only by Pathfinder 2e.
+
+The rule set decides what each sense does:
+
+| Actual level | No special sense | 5e darkvision | PF2e low-light vision | PF2e darkvision |
+|---|---|---|---|---|
+| Bright | Bright | Bright | Bright | Bright |
+| Low light | Low light | Bright | Bright | Bright |
+| Darkness | Not visible | Low light, greyscale | Not visible | Bright, greyscale |
+
+New viewers given darkvision start at 12 cells (60 ft) under 5e and unlimited under Pathfinder 2e. Senses are stored independently of the rule set, so switching back and forth loses nothing. Switching does not convert distances either; the DM is reminded to check them.
+
+In code, a rule set is a lookup table in `shared`, read by both the CPU code and the shader. Adding another system means adding a table, provided it uses the same three light levels. Rule sets affect only what is visible. Game effects of dim light, such as concealment in Pathfinder, are left to the players and DM.
+
+Where several viewers see the same point, the party gets the best result. One character's darkvision therefore benefits everyone's screen, which follows from the shared fog state (R1).
+
+### What players see
+
+| State | Map, revealed objects and doors | Tokens |
+|---|---|---|
+| Unexplored | Black | Not shown |
+| Explored, not currently visible | Dark with a cool tint | Not shown |
+| Visible through darkvision only | Greyscale, dimmed under 5e | Shown unless hidden |
+| Visible, low light | Dimmed, in colour | Shown unless hidden |
+| Visible, bright | Full brightness | Shown unless hidden |
+
+An area in line of sight but in unrelieved darkness counts as not visible. A distant lit room is visible across a dark hall, as long as nothing blocks the line.
+
+A token is drawn whole if its centre or any of four inset corner points is visible to the party. This avoids creatures being sliced by the fog edge. Viewers are always shown unless hidden.
+
+The visual difference between low light, darkvision and explored areas must be obvious at a glance. M1 includes checking this on real maps.
+
+### Computing visibility polygons
+
+Viewers and lights use the same algorithm, because both ask which points are reachable from an origin:
+
+1. A uniform grid index returns the walls within the radius.
+2. An angular sweep over their endpoints produces a visibility polygon in O(n log n).
+
+Polygons are cached per origin. A token that both sees and carries a light needs only one polygon, clipped to each radius. A wall or door change recomputes only the origins whose radius reaches it. Changing the ambient level or switching a light needs no new polygons unless that light has none cached. Changing the rule set needs none at all, only new masks.
+
+The sweep orders endpoints by cross products rather than trigonometric functions, whose results can differ between JavaScript engines. This keeps server and client results aligned.
+
+### Combining light and vision
+
+The GPU combines the polygons in two passes, run only when something changes:
+
+1. **Light mask.** Clear to the ambient level, then draw each active light's polygon, keeping the highest value per pixel.
+2. **Vision mask.** Draw each viewer's polygon. For each pixel, read the light mask, apply that viewer's senses through the rule-set table and keep the highest result. A second channel records the level without darkvision, which tells the final shader where to remove colour.
+
+Token visibility and explored areas are calculated on the CPU from the same polygons, because the server has no GPU and reading results back from one is slow.
+
+### Explored areas
+
+Explored state is a bitmap per scene with 8 samples per grid cell side, capped at 2048 × 2048 samples (512 KB). Whatever becomes visible to the party is added to it, whether the cause is a move, a door, a light or a change in ambient level or rule set. Areas in darkness that nobody can perceive are not added.
+
+For a committed move of a viewer or light-carrying token, visibility is sampled once per cell along the path. A carried light moves with each sample, so it also reveals areas to the other viewers as it passes.
+
+Server and client both do this with the same shared code, so no fog data is sent during play. The bitmap travels only in snapshots.
+
+A long move can need dozens of samples, which would not fit in one frame. The client therefore computes the destination first and works through the path in small slices over the following frames. Each queued sample uses the walls and lights as they were when the move was committed, so a door closing in the meantime does not change the result.
+
+The DM can reset exploration or reveal a whole scene. There is no manual fog brush.
+
+## 7. Client rendering
+
+Layers, bottom to top:
+
+1. Map tiles
+2. Grid
+3. Objects and door markers
+4. Tokens
+5. Lighting and fog
+6. Walls, light sources and hidden items (DM only)
+7. Annotations, selection and measurement
+
+- **Map tiles.** An 8192 × 8192 image takes 256 MB as an uncompressed texture, so maps are not loaded whole. On upload, the server cuts them into 512 px WebP tiles at several zoom levels. The client loads what the viewport needs and evicts the least recently used tiles.
+- **Lighting and fog.** The light and vision masks (section 6) are drawn at half resolution, and only when vision or lighting changes. One final shader pass combines the vision mask with the explored bitmap and softens the edges. Panning costs no vision work.
+- **Render on demand.** Frames are drawn only when something changes, which saves battery during long sessions.
+- **UI isolation.** The canvas reads the scene store directly. Pointer movement never triggers a Svelte update.
+
+### Views
+
+| | DM | Player | Spectator |
+|---|---|---|---|
+| Lighting and fog | Translucent overlay, can be turned off | Full | Full, same as players |
+| Hidden objects, tokens and secret doors | Shown and marked | Not shown | Not shown |
+| Scene editing tools | Yes | No | No |
+| Move tokens | All | Granted only, while movement is on | No |
+| Scene list | Yes | No | No |
+| Annotate | Yes | Yes | No |
+| Initiative | Edit | View | View |
+
+The DM can also preview the player view. All three views are the same application with different panels and tools.
+
+## 8. Access control
+
+### Invites
+
+- On first start, the server prints a one-time link that claims the DM seat.
+- The DM creates a named seat for each player and sends that player its invite link. Spectators share one link.
+- The link carries a random 128-bit secret in the URL fragment, which browsers do not send in requests, so it stays out of proxy logs. The client posts it once and receives an `HttpOnly`, `SameSite=Strict` session cookie.
+- The server stores only a hash of the secret.
+- A player link works until it is replaced, so players can rejoin from another device. Replacing or revoking it ends that seat's sessions and closes its connections immediately.
+
+### Permissions
+
+The server checks every command. The client uses the same rules only to hide unavailable controls.
+
+| Action | DM | Player | Spectator |
+|---|---|---|---|
+| Move or rotate a token | Any | If granted and movement is on | No |
+| Draw annotations | Yes | Yes | No |
+| Edit scenes, tokens, objects, walls and fog | Yes | No | No |
+| Hide or reveal anything | Yes | No | No |
+| Switch scenes, rule set or player movement | Yes | No | No |
+| Open doors, switch lights, set ambient light | Yes | No | No |
+| Change initiative in any way, including ending a turn | Yes | No | No |
+| Manage seats, invites and grants | Yes | No | No |
+
+A grant links one seat to one token. A token can have several controllers, and a player can control several tokens. Grants take effect immediately, including on a drag in progress.
+
+Player moves that cross a movement-blocking segment are rejected. DM moves ignore walls.
+
+### Player movement toggle
+
+The DM has a single on/off switch for all player movement, always visible in the DM view and bound to a shortcut. It is a campaign setting, so it survives scene switches and restarts.
+
+Turning it off takes effect immediately. Drags in progress snap back, and moves that reach the server afterwards are rejected. Players see a "Movement locked" indicator, and their tokens can no longer be picked up. Grants are kept, so turning movement back on restores the previous access. DM movement and player annotations are unaffected.
+
+### Trust model
+
+**Players are trusted not to inspect their client.** Clients receive the full active scene, including hidden tokens and objects, secret doors and the unfogged map; hiding them is purely visual. This removes server round trips from fog rendering and keeps the protocol simple.
+
+The trust covers reading only. The server still enforces every write. Invite secrets and session data are never sent to other clients.
+
+Moving to server-side hiding later would mean filtering events and snapshots per role. The room's single broadcast function is where that filter would go.
+
+### Other protections
+
+- The WebSocket handshake checks the `Origin` header.
+- Commands are rate-limited per connection and limited in size.
+- Only the DM can upload. Images are decoded and re-encoded, and SVG is refused.
+- Internet-facing servers should run behind a TLS reverse proxy such as Caddy.
+
+## 9. Feature details
+
+### Hidden objects and revealing
+
+Objects are placed by the DM and have an image or icon, a position, a size and an optional name. They can carry a light. They do not block sight or movement; the DM adds walls where that is needed. Players cannot select, move or open them.
+
+Objects, tokens and doors share one mechanism:
+
+- Each has a hidden flag. New objects start hidden; new tokens and doors do not. A secret door is a door with this flag set.
+- The DM reveals or hides items from a context menu or shortcut, one at a time or as a selection. A selection is one command, so everything appears together.
+- Hidden items are drawn translucent with a marker in the DM view. In the player view they leave no trace, including in tooltips, selection and measurement.
+- Revealing does not bypass fog. A revealed object appears once its area is explored, and a revealed token only while it is visible. The DM sees whether players can currently see the item.
+- A newly revealed item in view pulses briefly so that players notice it.
+
+An object may have a private DM note, which the player interface never displays.
+
+### Initiative tracker
+
+The tracker is an ordered list of entries, a current entry and a round number. Only the DM operates it; players and spectators see it read-only. It does not restrict when players can move their tokens.
+
+- An entry has a name, an initiative value, an optional linked token and a hidden flag.
+- Entries sort by value, highest first. The DM can drag to reorder ties.
+- Advancing past the last entry starts the next round.
+- Hidden entries appear only to the DM. When one is active, players see "DM's turn".
+- The current entry's token is highlighted on the map if the viewer can see it.
+- Deleting a token removes its entry. If that entry was current, the turn passes to the next one.
+
+### Annotations
+
+Annotations are freehand strokes that fade 5 seconds after the stroke ends.
+
+- They are transient messages: never stored, and not visible to people who join later.
+- Points are batched at 20 Hz. Each batch carries its stroke ID, so a dropped batch leaves a straight segment instead of a broken stroke.
+- A stroke with no new points for 2 seconds counts as finished.
+- Each seat has its own colour. Annotations draw above fog.
+- The DM can clear all current strokes or mute a player's drawing.
+
+### Grid
+
+Positions are stored as continuous coordinates in cell units. Snapping is a client-side aid that can be set per scene and bypassed with a modifier key. Each scene sets its grid size in pixels, its offset and its distance per cell.
+
+## 10. Data model
+
+| Table | Main fields |
+|---|---|
+| `campaign` | name, active scene, next scene, rule set, player movement on |
+| `seat` | campaign, name, role, colour, invite hash, muted |
+| `login` | seat, cookie hash, expiry |
+| `asset` | content hash, kind, dimensions |
+| `scene` | campaign, name, order, map asset, grid settings, ambient light, rule set override, arrival point, explored bitmap |
+| `wall` | scene, endpoints, type, open, hidden |
+| `token` | scene, name, image asset, position, rotation, size, viewer flag, sight radius, darkvision radius, low-light vision, hidden |
+| `object` | scene, name, image asset, position, rotation, size, DM note, hidden |
+| `light` | scene, token or object (optional), position, bright radius, low-light radius, on |
+| `token_grant` | token, seat |
+| `initiative` | campaign, round, current entry |
+| `initiative_entry` | campaign, token (optional), name, value, order, hidden |
+
+SQLite runs in WAL mode. Each command commits before its event is broadcast. The explored bitmap is the exception: it is saved at most every 5 seconds and on shutdown, so a crash can lose a few seconds of exploration.
+
+Tiles and images are named by content hash and served with permanent cache headers. The database and assets live in one data directory.
+
+## 11. Testing
+
+- **Vision:** unit tests for corners, touching walls, tokens on a wall line and doors, plus randomised comparison with a slow ray-casting reference.
+- **Lighting:** a test for every combination of rule set, ambient level, light and sense, for lights blocked by walls, and for carried lights revealing areas along a path. CPU results are compared with rendered masks.
+- **Reducer:** random event sequences applied in Node and in browsers must give identical state.
+- **Permissions:** a test for every action and role combination in section 8, sent directly to the server, with player movement on and off.
+- **Hidden items:** hidden objects, tokens and doors must not appear in the player or spectator interface, before or after scene switches and reconnects.
+- **Scene switching:** switching during drags, disconnections and DM edits to another scene must leave every client on the right scene and state.
+- **Replication:** simulated clients with latency, disconnections and stalled sockets must converge on the server's state.
+- **End to end:** Playwright with DM, player and spectator browsers in one session.
+- **Performance:** vision and rendering benchmarks on the design-scale scene, run on fixed hardware.
+
+## 12. Milestones
+
+| # | Deliverable | Done when |
+|---|---|---|
+| M1 | Rendering, vision and lighting prototype with both rule sets, no server | The design-scale scene meets the frame, vision and GPU budgets, and light levels are easy to tell apart |
+| M2 | Rooms, event replication, persistence, reconnect, multiple scenes | Several clients converge after forced disconnections and scene switches |
+| M3 | Seats, invites, grants, movement toggle and the three views | The permission test matrix passes |
+| M4 | Map upload, tiling, scene list, editing of walls, lights, tokens and objects, hiding and revealing | A DM can prepare two scenes from images, switch between them and reveal a hidden object |
+| M5 | Initiative and annotations | A full encounter can be run |
+| M6 | Packaging, backup instructions, load test | A new host can install and run a session from the README |
+
+M1 comes first because line of sight with lighting on weak hardware is the main technical risk.
+
+## 13. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Vision is too slow with many walls and lights | Prove it in M1; move the sweep to a web worker if needed |
+| Party vision looks confusing when characters have different darkvision | Test with real scenes in M1; consider a per-player vision preview later |
+| Drawing walls by hand is tedious | Chained segments and endpoint snapping in M4; consider importing map formats that include walls |
+| Client state drifts from the server | Shared reducer, plus a periodic state checksum that triggers a new snapshot on mismatch |
+| Hosts struggle with TLS and port forwarding | Document one reverse-proxy setup and one tunnel setup |
+
+## 14. Decisions
+
+| Decision | Alternative rejected | Consequence |
+|---|---|---|
+| Self-hosted, single process | Hosted service | No accounts, sharding or external services |
+| Dynamic line of sight | Manual reveal | Maps need walls before play |
+| Remember explored areas | Visible or black only | A bitmap must be stored per scene |
+| Three light levels with darkvision | Fully lit scenes | Every light needs a visibility polygon, and scenes need light setup |
+| Rule set per campaign with scene override | One fixed rule set | Vision reads a table instead of fixed rules |
+| Darkvision is shared through party vision | Separate vision per player | Players without darkvision also see what it reveals |
+| No cone lights or magical darkness in v1 | Include them | Some spells and lanterns need workarounds |
+| One active scene for all players | Players on different maps | The party cannot be split across maps |
+| One movement switch for all players | A switch per player | Restricting one player means removing their grant |
+| Revealed objects stay visible in explored areas | Hide them when out of sight | Objects behave like part of the map; tokens do not |
+| One initiative tracker per campaign | One per map | Turn order carries over when the map changes |
+| Players only move granted tokens and annotate | Players open doors, carry out turns or switch lights | The DM handles every world interaction |
+| Walls stop player moves, not DM moves | No movement blocking | Moves are checked against walls on the server |
+| Movement is not tied to turns | Only the current entry may move | The DM polices turn order |
+| No fog brush, only reset and reveal all | Manual painting | Fog always follows vision |
+| One invite per player, one shared by spectators | A single shared link | Players can be revoked individually |
+| Trust players with full state | Filter on the server | Simple and fast, but hidden content can be inspected |
+| Fading annotations | Persistent drawings | No storage or erasing tools |
+| Square grid, optional snapping | Hex or gridless | Simple measurement |
+| TypeScript server | Rust or Go | One implementation of vision and rules |
