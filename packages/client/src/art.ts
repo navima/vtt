@@ -1,11 +1,15 @@
+import { TOKEN_ART } from '@vtt/shared';
 import { Texture } from 'pixi.js';
 
+/** Drawing area for all pictures, whatever their resolution. */
 const SIZE = 128;
+export const TOKEN_IMAGE_SIZE = 256;
 
-function paint(draw: (c: CanvasRenderingContext2D) => void): Texture {
+function paint(draw: (c: CanvasRenderingContext2D) => void, pixels = SIZE): Texture {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = SIZE;
+  canvas.width = canvas.height = pixels;
   const c = canvas.getContext('2d')!;
+  c.scale(pixels / SIZE, pixels / SIZE);
   c.translate(SIZE / 2, SIZE / 2);
   draw(c);
   const texture = Texture.from(canvas);
@@ -21,20 +25,20 @@ function glyph(c: CanvasRenderingContext2D, text: string) {
   c.fillText(text, 0, 5);
 }
 
-/** Placeholder art: 8 heroes in blue tones, then 8 creatures in warm tones. */
+/** Placeholder art: 8 heroes in blue tones, then creatures in warm tones. */
 export function createArt() {
   return {
-    tokens: Array.from({ length: 16 }, (_, i) =>
+    tokens: Array.from({ length: TOKEN_ART }, (_, i) =>
       paint((c) => {
         c.beginPath();
         c.arc(0, 0, 58, 0, Math.PI * 2);
-        c.fillStyle = i < 8 ? `hsl(${190 + i * 12} 60% 42%)` : `hsl(${(330 + (i - 8) * 11) % 360} 58% 40%)`;
+        c.fillStyle = i < 8 ? `hsl(${190 + i * 12} 60% 42%)` : `hsl(${(330 + (i - 8) * 1.8) % 360} ${45 + (i % 3) * 12}% ${34 + (i % 4) * 4}%)`;
         c.fill();
         c.lineWidth = 8;
         c.strokeStyle = i < 8 ? '#e8f4ff' : '#2a1210';
         c.stroke();
-        glyph(c, String.fromCharCode(65 + i));
-      })),
+        glyph(c, i < 26 ? String.fromCharCode(65 + i) : String(i));
+      }, TOKEN_IMAGE_SIZE)),
     objects: Array.from({ length: 4 }, (_, i) =>
       paint((c) => {
         c.fillStyle = ['#8a5a2b', '#7b7f86', '#5d7a3a', '#a3873a'][i]!;

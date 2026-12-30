@@ -127,7 +127,11 @@ Worst p95 across three design-scale scenes (rooms, open field, field at night) a
 
 Door frames did not become slower: a door is part of the map picture, so the one frame in which it changes redraws the map at full resolution. Whether such frames fall within the p95 varies between runs.
 
-Also not yet measured: other browsers, real map images, and everything that involves the network.
+**Started at the laptop, native resolution.** With commit 7fe4b79 the frame interval was at most 17.1 ms at p95 in every design-scale activity, on a 60 Hz display. Milestone 1's frame budget is met on the reference laptop.
+
+These results used a simulated 10,000 px map image and 16 token images of 128 px. Later runs use a 4096 px map image and 64 token images of 256 px, which is closer to real use, so compare them with care.
+
+Also not yet measured: other browsers, image files loaded over a network, and everything that involves the network.
 
 ## 4. Architecture
 

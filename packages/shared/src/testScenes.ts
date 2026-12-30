@@ -27,6 +27,9 @@ export interface TestSceneOptions {
 
 const ROOM = 10;
 
+/** Number of different token pictures: 8 heroes, the rest creatures. */
+export const TOKEN_ART = 64;
+
 /** A reproducible scene with exact element counts, so that measurements stay comparable. */
 export function createTestScene(o: TestSceneOptions): SceneState {
   const rnd = random(o.seed);
@@ -85,7 +88,7 @@ export function createTestScene(o: TestSceneOptions): SceneState {
       id, x, y, viewer,
       name: viewer ? `Hero ${i + 1}` : `Creature ${i + 1}`,
       size: !viewer && rnd() < 0.1 ? 2 : 1,
-      art: viewer ? i % 8 : 8 + Math.floor(rnd() * 8),
+      art: viewer ? i % 8 : 8 + Math.floor(rnd() * (TOKEN_ART - 8)),
       sight: null,
       darkvision: viewer && i % 4 === 1 ? 12 : 0,
       lowLight: viewer && i % 4 === 2,

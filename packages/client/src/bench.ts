@@ -1,12 +1,15 @@
-import { TEST_SCENES, random } from '@vtt/shared';
+import { TEST_SCENES, TOKEN_ART, random } from '@vtt/shared';
+import { TOKEN_IMAGE_SIZE } from './art';
 import type { Game } from './game';
 import { summarize, type Perf, type Summary } from './perf';
+import { MAP_IMAGE_SIZE } from './tiles';
 import type { MapView } from './view';
 
 export interface BenchReport {
   gpu: string;
   screen: string;
   motion: string;
+  images: string;
   phases: { scene: string; phase: string; interval: Summary; cpu: Summary; gpu: Summary }[];
   timings: Record<string, Record<string, Summary>>;
   budgets: { name: string; budget: number; measured: number; samples: number; pass: boolean }[];
@@ -18,6 +21,12 @@ const FRAMES = 120;
 /** Runs the same scripted activity on every scene. The scenes keep the changes it makes until the page is reloaded. */
 export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuName: string, onPhase: (text: string) => void): Promise<BenchReport> {
   const phases: BenchReport['phases'] = [];
+  const loaded = async () => {
+    for (let i = 0; !(i > 10 && view.tiles.loaded && !game.exploration.busy); i++) {
+      if (i > 2000) throw new Error('The scene did not finish loading');
+      await nextFrame();
+    }
+  };
   const timings: BenchReport['timings'] = {};
   const role = game.role;
   const limit = perf.limit;
@@ -26,6 +35,7 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
   // Lets the view find out whether this machine needs reduced resolution, as it would in normal use.
   onPhase('Warming up');
   view.fitScene();
+  await loaded();
   for (let i = 0; i < 40; i++) {
     await nextFrame();
     view.panBy(i % 2 ? 20 : -20, 0);
@@ -44,7 +54,7 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
     game.setRole('player');
     const middle = Math.floor(size / 20) * 10 + 5;
     view.centreOn(middle, middle, 40);
-    for (let i = 0; i < 300 && !(i > 10 && view.tiles.loaded && !game.exploration.busy); i++) await nextFrame();
+    await loaded();
     perf.clear();
     perf.record('scene load', load);
     perf.record('all polygons', loadPolygons);
@@ -132,6 +142,7 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
     gpu: gpuName,
     screen: `${view['width']}x${view['height']}`,
     motion,
+    images: `${MAP_IMAGE_SIZE} px map, ${TOKEN_ART} token images of ${TOKEN_IMAGE_SIZE} px`,
     phases,
     timings,
     budgets: [

@@ -31,7 +31,7 @@ try {
   if (!report) process.exitCode = 1;
   else {
     const f = (n) => (n == null ? '-' : n.toFixed(2));
-    console.log(`Version ${version}\n${report.gpu}\n${report.screen}, CPU slowdown ${slowdown}x, ${report.motion} resolution while moving\n`);
+    console.log(`Version ${version}\n${report.gpu}\n${report.screen}, CPU slowdown ${slowdown}x, ${report.motion} resolution while moving, ${report.images}\n`);
     console.table(report.budgets.map((b) => ({ budget: b.name, limit: b.budget, 'p95 ms': f(b.measured), samples: b.samples, result: b.samples ? (b.pass ? 'pass' : 'OVER') : 'no data' })));
     console.table(report.phases.map((p) => ({ scene: p.scene, activity: p.phase, 'interval p95': f(p.interval.p95), 'interval max': f(p.interval.max), 'cpu p95': f(p.cpu.p95), 'cpu max': f(p.cpu.max), 'gpu p95': f(p.gpu.p95) })));
     for (const [scene, t] of Object.entries(report.timings)) {
