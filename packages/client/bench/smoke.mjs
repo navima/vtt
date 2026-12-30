@@ -13,14 +13,14 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${ok ? '' : detail}`);
 };
 try {
-  const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.stack));
   page.on('console', (m) => ['error', 'warning'].includes(m.type()) && errors.push(m.text()));
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   await page.waitForFunction(() => window.view);
-  const settle = () => page.waitForFunction(() => view.tiles.loaded && !game.exploration.busy && !view.scheduled);
+  const settle = () => page.waitForFunction(() => view.tiles.loaded && !game.exploration.busy && !view.scheduled && !view.reduced);
   const shot = async (name) => { await settle(); await page.screenshot({ path: `${out}/${name}.png` }); };
   const role = (name) => page.getByRole('button', { name, exact: true }).click();
   const centre = (x, y, s = 40) => page.evaluate(([x, y, s]) => view.centreOn(x, y, s), [x, y, s]);
@@ -159,6 +159,78 @@ try {
   check('darkvision is bright and grey in PF2e', Math.abs(p2.light - day.light) < 15 && p2.colour < 6, numbers);
   check('beyond darkvision is black', far.light < 4, numbers);
   check('daylight is in colour', day.colour > 15, numbers);
+
+  // Reduced resolution while moving must show the same picture, then sharpen by itself
+  await role('player');
+  const compare = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const grab = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const c = new OffscreenCanvas(160, 90).getContext('2d');
+      view.cameraDirty = true;
+      view.frame(performance.now()); // the drawing buffer is only readable right after drawing
+      c.drawImage(view.renderer.canvas, 0, 0, 160, 90);
+      resolve(c.getImageData(0, 0, 160, 90).data);
+    })));
+    const difference = (a, b) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length;
+    await wait(300);
+    const sharp = await grab();
+    view.motionQuality = 'reduced';
+    view.panBy(0, 0);
+    const during = view.reduced;
+    const soft = await grab();
+    const softScale = view.fog.scale;
+    await wait(300);
+    const after = await grab();
+    const result = { during, softScale, softDifference: difference(sharp, soft), restored: !view.reduced && view.fog.scale === 1, afterDifference: difference(sharp, after) };
+    view.motionQuality = 'auto';
+    return result;
+  });
+  check('reduced resolution shows the same picture', compare.during && (compare.softScale < 1) && compare.softDifference < 4, JSON.stringify(compare));
+  check('the picture sharpens when the camera rests', compare.restored && compare.afterDifference === 0, JSON.stringify(compare));
+
+  // Layers are reused between frames, so what is on screen must equal a complete redraw after every kind of change
+  await role('DM');
+  const stale = await page.evaluate(async () => {
+    const grab = (complete) => {
+      if (complete) view.cameraDirty = true;
+      view.frame(performance.now());
+      const c = new OffscreenCanvas(800, 500).getContext('2d');
+      c.drawImage(view.renderer.canvas, 0, 0, 800, 500);
+      return c.getImageData(0, 0, 800, 500).data;
+    };
+    const { scene } = game;
+    const [cx, cy] = [view.camera.x + view.width / view.camera.scale / 2, view.camera.y + view.height / view.camera.scale / 2];
+    const near = (items) => [...items].sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))[0];
+    const object = near(scene.objects.values()), viewer = near([...scene.tokens.values()].filter((t) => t.viewer));
+    const light = near([...scene.lights.values()].filter((l) => !l.carrier));
+    const door = { id: 'smoke-door', x1: cx - 2, y1: cy + 2, x2: cx + 2, y2: cy + 2, kind: 'door', open: false, hidden: false };
+    const steps = {
+      'token move': () => game.apply({ type: 'token.moved', id: viewer.id, path: [[viewer.x, viewer.y], [cx + 1, cy + 1]] }),
+      'drag preview': () => view.preview(viewer.id, [cx, cy]),
+      'end of preview': () => view.preview(viewer.id, null),
+      'ambient light': () => game.setAmbient(0),
+      'light switch': () => game.apply({ type: 'light.toggled', id: light.id, on: !light.on }),
+      'object hidden': () => game.apply({ type: 'item.hidden', kind: 'objects', ids: [object.id], hidden: !object.hidden }),
+      'object selected': () => view.select(object.id, false),
+      'door added': () => game.apply({ type: 'wall.added', wall: door }),
+      'door opened': () => game.apply({ type: 'door.toggled', id: door.id, open: true }),
+      'light rules': () => game.setCampaign({ ruleSet: 'dnd5e' }),
+      'player view': () => game.setRole('player'),
+      'fog reset': () => { game.setRole('dm'); game.resetExploration(0); },
+    };
+    const wrong = [];
+    for (const [name, step] of Object.entries(steps)) {
+      step();
+      for (let i = 0; i < 100 && game.exploration.busy; i++) await new Promise((r) => setTimeout(r, 10));
+      // Rendering stops by itself once gliding tokens and pulses have finished
+      do await new Promise((r) => setTimeout(r, 50)); while (view.scheduled);
+      const reused = grab(false), complete = grab(true);
+      if (reused.some((v, i) => Math.abs(v - complete[i]) > 1)) wrong.push(name);
+    }
+    return wrong;
+  });
+  check('reused layers are never out of date', stale.length === 0, stale.join(', '));
+  await role('player');
 
   // Annotations
   await page.keyboard.press('d');

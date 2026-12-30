@@ -31,6 +31,15 @@ type Drag =
   | { kind: 'draw'; stroke: string }
   | { kind: 'wall'; from: Point; to: Point };
 
+/** Map and fog are drawn with at most this many pixels while the camera moves on a slow machine. */
+const MOTION_PIXELS = 1_500_000;
+/** How long the camera must rest before the picture is drawn sharply again. */
+const SHARPEN_MS = 150;
+/** Moving frames that take longer than this on the GPU leave too little room at 60 fps. */
+const SLOW_GPU_MS = 10;
+const SLOW_INTERVAL_MS = 25;
+const SLOW_FRAMES = 3;
+
 const FADE_MS = 5000;
 const STROKE_TIMEOUT_MS = 2000;
 const PULSE_MS = 1200;
@@ -43,6 +52,8 @@ export class MapView {
   readonly selection = new Set<string>();
   readonly camera = { x: 0, y: 0, scale: 40 };
   readonly tiles: TileLayer;
+  /** Resolution while the camera moves: 'auto' reduces it once this machine proves too slow. */
+  motionQuality: 'auto' | 'full' | 'reduced' = 'auto';
   onUiChange = () => {};
   onNotice = (_text: string) => {};
 
@@ -74,8 +85,16 @@ export class MapView {
   private width = 1;
   private height = 1;
   private scheduled = false;
+  private slowFrames = 0;
+  private tooSlow = false;
+  private moving = false;
+  private restTimer = 0;
   private stateDirty = true;
   private cameraDirty = true;
+  /** The map picture is out of date for a reason other than the camera or tiles. */
+  private mapDirty = true;
+  private mapContent: readonly unknown[] = [];
+  private drawnVision: unknown = null;
   private drawnWalls: unknown = null;
   private drawnRole: unknown = null;
   private drawnLines: readonly Wall[] = [];
@@ -121,7 +140,10 @@ export class MapView {
     this.width = width;
     this.height = height;
     this.renderer.resize(width, height);
-    this.fog.resize(width, height);
+    this.fog.resize(width, height, Math.min(1, Math.sqrt(MOTION_PIXELS / (width * height))));
+    // The new size may be easier or harder to draw.
+    this.tooSlow = false;
+    this.slowFrames = 0;
     this.moveCamera();
   }
 
@@ -162,7 +184,7 @@ export class MapView {
       if (p) { p.targetX = at[0]; p.targetY = at[1]; }
       else this.previews.set(id, { x: token.x, y: token.y, targetX: at[0], targetY: at[1] });
     }
-    this.stateDirty = true;
+    // Only token positions change, and those are applied every frame.
     this.invalidate();
   }
 
@@ -195,7 +217,37 @@ export class MapView {
     }
   }
 
+  /** Whether map and fog are currently drawn at reduced resolution. */
+  get reduced() {
+    return this.moving && (this.motionQuality === 'auto' ? this.tooSlow : this.motionQuality === 'reduced');
+  }
+
+  private noteSpeed(slow: boolean) {
+    this.slowFrames = slow ? this.slowFrames + 1 : 0;
+    if (this.slowFrames >= SLOW_FRAMES) this.tooSlow = true;
+  }
+
+  /** Whether the camera has come to rest and the picture is final. */
+  get settled() {
+    return !this.moving && this.tiles.loaded;
+  }
+
+  private waitForRest() {
+    clearTimeout(this.restTimer);
+    this.restTimer = window.setTimeout(() => {
+      // Every arriving tile redraws the map, so sharpen only after the last one.
+      if (this.reduced && !this.tiles.loaded) return this.waitForRest();
+      const sharpen = this.reduced;
+      this.moving = false;
+      if (!sharpen) return;
+      this.cameraDirty = true;
+      this.invalidate();
+    }, SHARPEN_MS);
+  }
+
   private moveCamera() {
+    this.moving = true;
+    this.waitForRest();
     this.cameraDirty = true;
     this.invalidate();
   }
@@ -221,8 +273,10 @@ export class MapView {
 
     const view = this.viewport;
     let animating = this.stepPreviews(interval);
-    const visionChanged = this.stateDirty;
     if (this.stateDirty) {
+      const content = [game.scene.objects, game.scene.walls, game.role];
+      if (content.some((c, i) => c !== this.mapContent[i])) this.mapDirty = true;
+      this.mapContent = content;
       perf.measure('sync', () => this.syncState());
       this.stateDirty = false;
     }
@@ -232,25 +286,30 @@ export class MapView {
 
     const tilesChanged = this.tiles.update(view);
     if (!this.tiles.loaded) animating = true;
-    for (const w of [this.mapWorld, this.world]) {
-      w.scale.set(view.scale);
-      w.position.set(-view.x * view.scale, -view.y * view.scale);
+    // The camera has been marked as changed whenever this switches, so everything is redrawn.
+    this.fog.useReduced(this.reduced);
+    for (const [w, scale] of [[this.mapWorld, view.scale * this.fog.scale], [this.world, view.scale]] as const) {
+      w.scale.set(scale);
+      w.position.set(-view.x * scale, -view.y * scale);
     }
     this.grid.shader!.resources.grid.uniforms.uStrength = Math.min(0.35, Math.max(0, (view.scale - 8) / 40));
     const strength = game.role === 'dm' ? (this.dmFog ? 0.55 : 0) : 1;
     this.fog.setView(view, game.scene.cols, game.scene.rows, strength);
 
-    const drawMap = visionChanged || this.cameraDirty || tilesChanged;
-    const drawMasks = visionChanged || this.cameraDirty;
-    this.cameraDirty = false;
+    const drawMap = this.mapDirty || this.cameraDirty || tilesChanged;
+    const drawMasks = this.drawnVision !== game.vision || this.cameraDirty;
+    this.mapDirty = this.cameraDirty = false;
+    this.drawnVision = game.vision;
     // Timer queries cannot nest, so frames alternate between timing the masks and timing everything.
     const whole = this.frameNumber % 2 === 0;
+    const judge = this.moving && !this.reduced && !this.tooSlow && drawMap;
+    if (judge && !this.gpu.available && interval < 250) this.noteSpeed(interval > SLOW_INTERVAL_MS);
     this.gpu.time('gpu frame', whole, () => {
       if (drawMasks) this.gpu.time('gpu masks', !whole, () => this.fog.renderMasks(view));
       // Tokens, drawings and fog lie above the map picture, so it can often be reused.
       if (drawMap) this.renderer.render({ container: this.sceneRoot, target: this.fog.scene, clear: true, clearColor: [0.05, 0.05, 0.06, 1] });
       this.renderer.render({ container: this.screenRoot, clear: true });
-    });
+    }, judge ? (ms) => this.noteSpeed(ms > SLOW_GPU_MS) : undefined);
 
     perf.record('frame cpu', performance.now() - start);
     if (animating) this.invalidate();
@@ -563,7 +622,7 @@ export class MapView {
   private select(id: string | null, add: boolean) {
     if (!add) this.selection.clear();
     if (id) this.selection.add(id);
-    this.stateDirty = true;
+    this.stateDirty = this.mapDirty = true;
     this.onUiChange();
   }
 

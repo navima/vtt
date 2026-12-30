@@ -35,9 +35,11 @@ In the player view you control tokens A and B.
 
 ## Benchmark
 
-Close other programs first, and run one benchmark at a time. Results are also written to `test-results/bench.json`.
+Close other programs first, and run one benchmark at a time. Results are also written to `test-results/bench.json`. Start it on the machine itself: over SSH, the frame interval is not meaningful.
 
 ```sh
+npm run bench -- --size=2736x1824      # use another window size than 1920x1080
+npm run bench -- --motion=full         # keep full resolution while the camera moves
 npm run bench -- --cpu=4               # slow the CPU down four times
 npm run bench -- --adapter=0,112526    # use a specific graphics adapter
 ```

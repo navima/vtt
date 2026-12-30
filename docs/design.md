@@ -65,7 +65,7 @@ R4 and R7 are read together as follows: while player movement is on, a player ma
 
 ## 3. Performance budgets
 
-Reference client: a laptop with Intel UHD Graphics 620 at 1080p, the slowest machine that has to be supported. Latency figures assume a 50 ms round trip between each client and the server.
+Reference client: a Surface Pro 6 (Intel UHD Graphics 620, 2736 × 1824 screen), the slowest machine that has to be supported. Its GPU has to fill 2.4 times as many pixels as at 1080p, so the frame budgets apply at both sizes. Latency figures assume a 50 ms round trip between each client and the server.
 
 | Metric | Budget |
 |---|---|
@@ -77,7 +77,8 @@ Reference client: a laptop with Intel UHD Graphics 620 at 1080p, the slowest mac
 | Door change affecting 8 viewers and 8 lights, on the main thread | 24 ms at p95 |
 | Explored areas shown after a change | 250 ms at p95 |
 | All viewers and lights, on scene load | 60 ms at p95 |
-| GPU time to redraw light and vision masks | 3 ms at p95 |
+| GPU time per frame | 16 ms at p95 |
+| GPU time to redraw light and vision masks, 1080p | 3 ms at p95 |
 | Joining a scene until interactive, 20 Mbps connection | 3 s |
 | Switching to a preloaded scene until interactive | 1 s at p95 |
 | Initial JavaScript, compressed | 350 KB |
@@ -113,6 +114,18 @@ Worst p95 across three design-scale scenes (rooms, open field, field at night) a
 
 - Frame intervals are left out: over SSH every version, including the first, shows about 33 ms, although the first version holds 60 fps when started at the laptop. **The optimised version's frame rate on the laptop is still to be measured there.**
 - The polygon p95 comes from scenes with only 10 samples, so it is their slowest sample. Medians were 0.4 to 0.8 ms. A likely cause is that the browser has not yet optimised code that now runs less often on the main thread; this is not confirmed.
+
+**Native resolution.** GPU time per frame on the reference laptop at 2736 × 1824, p95 of the worst design-scale scene, before and after adding reduced resolution while moving and reuse of unchanged layers (section 7):
+
+| Activity | Before | After |
+|---|---|---|
+| Pan | 19.4 ms | 10.5 ms |
+| Zoom | 19.2 ms | 12.2 ms |
+| Other players dragging tokens | 18.9 ms | 5.7 ms |
+| Moving tokens that grant vision | 17.0 ms | 10.5 ms |
+| Opening and closing doors | 5.8 ms | 17.0 ms |
+
+Door frames did not become slower: a door is part of the map picture, so the one frame in which it changes redraws the map at full resolution. Whether such frames fall within the p95 varies between runs.
 
 Also not yet measured: other browsers, real map images, and everything that involves the network.
 
@@ -335,6 +348,8 @@ Layers, bottom to top:
 
 - **Map tiles.** An 8192 × 8192 image takes 256 MB as an uncompressed texture, so maps are not loaded whole. On upload, the server cuts them into 512 px WebP tiles at several zoom levels. The client loads what the viewport needs and evicts the least recently used tiles.
 - **Lighting and fog.** The light and vision masks (section 6) are drawn at half the screen resolution, and only when vision, lighting or the camera changes. One final shader pass combines the vision mask with the explored bitmap and softens the edges. Panning redraws the masks on the GPU but recomputes no polygons. Tokens are drawn above the fog, dimmed or greyed as a whole, so that they are never cut at its edge.
+- **Layer reuse.** The map picture and the masks are kept as textures. The map is redrawn only when the camera, tiles, objects, walls or view role change, and the masks only when the camera or vision changes. Token movement and annotations reuse both.
+- **Reduced resolution while moving.** On machines that need it, the map and masks are drawn with at most 1.5 million pixels while the camera moves, and sharply again 150 ms after it stops and all tiles have arrived. Tokens and annotations always keep full resolution. The client switches this on after three consecutive moving frames above 10 ms of GPU time, or above 25 ms between frames where the browser offers no GPU timing. It decides afresh when the window size changes.
 - **Render on demand.** Frames are drawn only when something changes, which saves battery during long sessions.
 - **UI isolation.** The canvas reads the scene store directly. Pointer movement never triggers a Svelte update.
 

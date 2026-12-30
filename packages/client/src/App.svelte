@@ -95,6 +95,8 @@
       observer.observe(host);
       resize();
       view.fitScene();
+      const motion = params.get('motion');
+      if (motion === 'full' || motion === 'reduced') view.motionQuality = motion;
       Object.assign(window, { game, view, startBench: bench });
       if (params.has('bench')) bench();
     })();

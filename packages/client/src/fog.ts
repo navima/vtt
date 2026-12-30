@@ -9,6 +9,25 @@ import type { Viewport } from './tiles';
 /** Masks are drawn at half the screen resolution; linear filtering softens the edges. */
 const MASK_SCALE = 0.5;
 
+/** Textures the map and masks are drawn into, at one resolution. */
+class Targets {
+  readonly scene = RenderTexture.create({ width: 1, height: 1, scaleMode: 'linear' });
+  readonly light = RenderTexture.create({ width: 1, height: 1 });
+  readonly vision = RenderTexture.create({ width: 1, height: 1, scaleMode: 'linear' });
+  readonly visionTarget = new RenderTarget({ colorTextures: [this.vision.source], depth: true });
+  /** Texture pixels per screen pixel. */
+  scale = 1;
+
+  resize(width: number, height: number, scale: number) {
+    this.scale = scale;
+    this.scene.resize(Math.ceil(width * scale), Math.ceil(height * scale));
+    const w = Math.ceil(width * scale * MASK_SCALE), h = Math.ceil(height * scale * MASK_SCALE);
+    this.light.resize(w, h);
+    this.vision.resize(w, h);
+    this.visionTarget.resize(w, h, 1);
+  }
+}
+
 interface Fan {
   mesh: PositionMesh;
   polygon: VisibilityPolygon | null;
@@ -31,10 +50,10 @@ function triangles(p: VisibilityPolygon): Float32Array {
 
 /** Combines light, sight and exploration with the rendered map. */
 export class FogRenderer {
-  readonly scene = RenderTexture.create({ width: 1, height: 1 });
-  private readonly light = RenderTexture.create({ width: 1, height: 1 });
-  private readonly vision = RenderTexture.create({ width: 1, height: 1, scaleMode: 'linear' });
-  private readonly visionTarget = new RenderTarget({ colorTextures: [this.vision.source], depth: true });
+  // Both sets always exist, because resizing textures whenever the camera starts or stops would stutter.
+  private readonly full = new Targets();
+  private readonly reduced = new Targets();
+  private targets = this.full;
   private readonly lightRoot = new Container();
   private readonly visionRoot = new Container();
   private readonly lightWorld = this.lightRoot.addChild(new Container());
@@ -50,14 +69,32 @@ export class FogRenderer {
   readonly composite: PositionMesh;
 
   constructor(private readonly renderer: WebGLRenderer) {
-    this.composite = positionMesh(compositeShader(this.scene.source, this.vision.source, this.explored));
+    this.composite = positionMesh(compositeShader(this.full.scene.source, this.full.vision.source, this.explored));
   }
 
-  resize(width: number, height: number) {
-    this.scene.resize(width, height);
-    this.light.resize(Math.ceil(width * MASK_SCALE), Math.ceil(height * MASK_SCALE));
-    this.vision.resize(Math.ceil(width * MASK_SCALE), Math.ceil(height * MASK_SCALE));
-    this.visionTarget.resize(this.vision.source.width, this.vision.source.height, 1);
+  get scene() {
+    return this.targets.scene;
+  }
+
+  /** Texture pixels per screen pixel in the current targets. */
+  get scale() {
+    return this.targets.scale;
+  }
+
+  /** Switches between full and reduced resolution. The map and masks must be drawn again afterwards. */
+  useReduced(reduced: boolean) {
+    const next = reduced ? this.reduced : this.full;
+    if (next === this.targets) return;
+    this.targets = next;
+    const composite = this.composite.shader!.resources;
+    composite.uScene = next.scene.source;
+    composite.uVision = next.vision.source;
+    for (const { mesh } of [...this.viewers, ...this.plainViewers]) mesh.shader!.resources.uLight = next.light.source;
+  }
+
+  resize(width: number, height: number, reducedScale: number) {
+    this.full.resize(width, height, 1);
+    this.reduced.resize(width, height, reducedScale);
     setPositions(this.composite, quad(width, height));
     this.composite.shader!.resources.view.uniforms.uScreen.set([width, height]);
   }
@@ -75,10 +112,10 @@ export class FogRenderer {
     const plain = simple.filter((w) => v.ambient === 2 || w.base.every((l, i) => l === simple[0]!.base[i]));
     this.others = v.viewers.filter((w) => !plain.includes(w) || (v.ambient < 2 && w.darkRadius > 0));
     const reach = (w: Viewer) => (plain.includes(w) ? w.darkRadius : w.polygon.radius);
-    this.sync(this.plainViewers, this.visionWorld, plain, () => plainViewerShader(this.light.source), (shader, w) => {
+    this.sync(this.plainViewers, this.visionWorld, plain, () => plainViewerShader(this.targets.light.source), (shader, w) => {
       shader.resources.viewer.uniforms.uBase.set(senseUniform(w.base));
     }, true);
-    this.sync(this.viewers, this.visionWorld, this.others, () => viewerShader(this.light.source), (shader, w) => {
+    this.sync(this.viewers, this.visionWorld, this.others, () => viewerShader(this.targets.light.source), (shader, w) => {
       const u = shader.resources.viewer.uniforms;
       u.uOrigin.set([w.polygon.x, w.polygon.y]);
       u.uRadii.set([Math.min(reach(w), 1e6), Math.min(w.darkRadius, 1e6)]);
@@ -113,11 +150,12 @@ export class FogRenderer {
     });
     this.cull(this.viewers, this.others, (w) => onScreen(view, w.polygon, w.polygon.radius));
     for (const world of [this.lightWorld, this.visionWorld]) {
-      world.scale.set(view.scale * MASK_SCALE);
-      world.position.set(-view.x * view.scale * MASK_SCALE, -view.y * view.scale * MASK_SCALE);
+      const scale = view.scale * this.targets.scale * MASK_SCALE;
+      world.scale.set(scale);
+      world.position.set(-view.x * scale, -view.y * scale);
     }
-    this.renderer.render({ container: this.lightRoot, target: this.light, clear: true, clearColor: [v.ambient / 2, 0, 0, 1] });
-    this.renderer.render({ container: this.visionRoot, target: this.visionTarget, clear: true, clearColor: [0, 0, 0, 1] });
+    this.renderer.render({ container: this.lightRoot, target: this.targets.light, clear: true, clearColor: [v.ambient / 2, 0, 0, 1] });
+    this.renderer.render({ container: this.visionRoot, target: this.targets.visionTarget, clear: true, clearColor: [0, 0, 0, 1] });
   }
 
   setView(view: Viewport, cols: number, rows: number, strength: number) {

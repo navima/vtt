@@ -6,6 +6,7 @@ import type { MapView } from './view';
 export interface BenchReport {
   gpu: string;
   screen: string;
+  motion: string;
   phases: { scene: string; phase: string; interval: Summary; cpu: Summary; gpu: Summary }[];
   timings: Record<string, Record<string, Summary>>;
   budgets: { name: string; budget: number; measured: number; samples: number; pass: boolean }[];
@@ -21,6 +22,15 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
   const role = game.role;
   const limit = perf.limit;
   perf.limit = 100_000;
+
+  // Lets the view find out whether this machine needs reduced resolution, as it would in normal use.
+  onPhase('Warming up');
+  view.fitScene();
+  for (let i = 0; i < 40; i++) {
+    await nextFrame();
+    view.panBy(i % 2 ? 20 : -20, 0);
+  }
+  const motion = view.reduced ? 'reduced' : 'full';
 
   for (const { id, name, size, viewers } of TEST_SCENES) {
     onPhase(`${name}: loading`);
@@ -43,6 +53,12 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
     const marks: Record<string, number> = {};
     const run = async (phase: string, step: (frame: number) => void) => {
       onPhase(`${name}: ${phase}`);
+      // Camera jumps between phases must not count towards the next one. GPU times arrive some frames late.
+      for (let i = 0, rest = 0; i < 300 && rest < 10; i++) {
+        rest = view.settled ? rest + 1 : 0;
+        await nextFrame();
+        if (rest) view.invalidate();
+      }
       for (const k of ['frame interval', 'frame cpu', 'gpu frame']) marks[k] = perf.values(k).length;
       for (let i = 0; i < FRAMES; i++) {
         await nextFrame();
@@ -57,7 +73,7 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
     };
 
     await run('pan', (i) => view.panBy(Math.cos(i / 20) * 30, Math.sin(i / 20) * 30));
-    await run('zoom', (i) => view.zoomAt(960, 540, i % 60 < 30 ? 0.94 : 1 / 0.94));
+    await run('zoom', (i) => view.zoomAt(view['width'] / 2, view['height'] / 2, i % 60 < 30 ? 0.94 : 1 / 0.94));
     view.centreOn(middle, middle, 40);
     const tokens = [...game.scene.tokens.values()].slice(0, viewers);
     await run('live drags', (i) => {
@@ -108,15 +124,20 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
     const measured = Math.max(...all.map((s) => s.p95));
     return { name, budget, measured, samples: all.reduce((n, s) => n + s.count, 0), pass: measured <= budget };
   };
-  const worstPhase = Math.max(...phases.filter((p) => design.includes(p.scene)).map((p) => p.interval.p95));
+  const designPhases = phases.filter((p) => design.includes(p.scene));
+  const worstPhase = Math.max(...designPhases.map((p) => p.interval.p95));
+  const worstGpu = Math.max(...designPhases.map((p) => p.gpu.p95).filter((v) => !Number.isNaN(v)));
+  const gpuSamples = designPhases.reduce((n, p) => n + p.gpu.count, 0);
   return {
     gpu: gpuName,
     screen: `${view['width']}x${view['height']}`,
+    motion,
     phases,
     timings,
     budgets: [
       // 16 ms budget, plus timer jitter on a 60 Hz display whose frames are 16.7 ms apart
       { name: 'Frame interval, worst phase', budget: 17.5, measured: worstPhase, samples: phases.length * FRAMES, pass: worstPhase <= 17.5 },
+      { name: 'GPU time per frame, worst phase', budget: 16, measured: worstGpu, samples: gpuSamples, pass: worstGpu <= 16 },
       worst('One visibility polygon', 2, (id) => timings[id]!['polygon']),
       worst('Door change on the main thread', 24, (id) => timings[id]!['event door.toggled']),
       worst('All polygons on scene load', 60, (id) => timings[id]!['all polygons']),

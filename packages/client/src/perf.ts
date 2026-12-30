@@ -47,7 +47,7 @@ export class Perf {
 /** GPU time through timer queries. Results arrive some frames later. */
 export class GpuTimer {
   private readonly ext: any;
-  private pending: { query: WebGLQuery; name: string }[] = [];
+  private pending: { query: WebGLQuery; name: string; done?: (ms: number) => void }[] = [];
   private running = false;
 
   constructor(private readonly gl: WebGL2RenderingContext, private readonly perf: Perf) {
@@ -58,7 +58,7 @@ export class GpuTimer {
     return !!this.ext;
   }
 
-  time(name: string, enabled: boolean, run: () => void) {
+  time(name: string, enabled: boolean, run: () => void, done?: (ms: number) => void) {
     if (!enabled || !this.ext || this.running || this.pending.length > 8) return run();
     const { gl, ext } = this;
     const query = gl.createQuery()!;
@@ -67,7 +67,7 @@ export class GpuTimer {
     run();
     gl.endQuery(ext.TIME_ELAPSED_EXT);
     this.running = false;
-    this.pending.push({ query, name });
+    this.pending.push({ query, name, done });
   }
 
   poll() {
@@ -75,9 +75,13 @@ export class GpuTimer {
     if (!ext || !this.pending.length) return;
     const disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT);
     while (this.pending.length) {
-      const { query, name } = this.pending[0]!;
+      const { query, name, done } = this.pending[0]!;
       if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) break;
-      if (!disjoint) this.perf.record(name, gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6);
+      if (!disjoint) {
+        const ms = gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6;
+        this.perf.record(name, ms);
+        done?.(ms);
+      }
       gl.deleteQuery(query);
       this.pending.shift();
     }
