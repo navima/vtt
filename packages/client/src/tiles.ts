@@ -1,13 +1,15 @@
-import type { SceneState } from '@vtt/shared';
+import { mapOrigin, type MapImage, type SceneState } from '@vtt/shared';
 import { Container, ImageSource, Sprite, Texture } from 'pixi.js';
-import type { MapImageRequest, TileRequest } from './tileWorker';
+import type { FetchRequest, MapImageRequest, TileRequest, TileResult } from './tileWorker';
 
 const TILE = 512;
-/** Width and height of the simulated map image, a typical 4K battle map. */
-export const MAP_IMAGE_SIZE = 4096;
 const MAX_TILES = 160; // about 160 MB of texture memory
 const MAX_IN_FLIGHT = 6;
 const UPLOADS_PER_FRAME = 2;
+const RETRY_MS = 3000;
+/** Resolution of the plain floor of scenes without an image. */
+const FLOOR_CELL = 64;
+const FLOOR_MAX = 4096;
 
 interface Tile {
   level: number;
@@ -15,6 +17,7 @@ interface Tile {
   lastUsed: number;
 }
 
+/** Part of the scene on screen, in cells. */
 export interface Viewport {
   x: number;
   y: number;
@@ -23,26 +26,29 @@ export interface Viewport {
   scale: number;
 }
 
-/** Map image as a pyramid of tiles; only what the viewport needs is loaded. */
+/** Map image as a pyramid of tiles; only what the viewport needs is loaded. Sprites are placed in image pixels. */
 export class TileLayer {
   readonly container = new Container();
   private readonly worker = new Worker(new URL('./tileWorker.ts', import.meta.url), { type: 'module' });
   private tiles = new Map<string, Tile>();
   private arrived: { key: string; bitmap: ImageBitmap }[] = [];
   private inFlight = 0;
-  private scene: SceneState | null = null;
-  /** Resolution of the map image. */
+  private image: MapImage | null = null;
+  private shownImage = '';
   private pixelsPerCell = 1;
-  private readonly levels = Math.ceil(Math.log2(MAP_IMAGE_SIZE / TILE));
+  private originX = 0;
+  private originY = 0;
   private generation = 0;
   private frame = 0;
   private shown = '';
 
   constructor(private readonly onArrival: () => void) {
     this.container.sortableChildren = true;
-    this.worker.onmessage = ({ data }) => {
+    this.worker.onmessage = ({ data: { key, bitmap } }: MessageEvent<TileResult>) => {
       this.inFlight--;
-      this.arrived.push(data);
+      if (bitmap) this.arrived.push({ key, bitmap });
+      // Forgetting it lets it be requested again.
+      else setTimeout(() => { this.tiles.delete(key); this.onArrival(); }, RETRY_MS);
       this.onArrival();
     };
   }
@@ -51,26 +57,54 @@ export class TileLayer {
     return this.inFlight === 0 && this.arrived.length === 0;
   }
 
-  setScene(scene: SceneState) {
-    if (this.scene?.id === scene.id) return;
+  /** Returns whether the picture changed. */
+  setScene(scene: SceneState): boolean {
+    const { map } = scene;
+    const cell = map ? scene.grid.size : Math.min(FLOOR_CELL, FLOOR_MAX / Math.max(scene.cols, scene.rows));
+    const [x, y] = map ? mapOrigin(scene.grid) : [0, 0];
+    const moved = cell !== this.pixelsPerCell || x !== this.originX || y !== this.originY;
+    this.pixelsPerCell = cell;
+    this.originX = x;
+    this.originY = y;
+    this.container.scale.set(1 / cell);
+    this.container.position.set(x, y);
+
+    const painted = !map || map.asset === 'demo';
+    const name = painted ? `${scene.id}/${scene.cols}/${scene.rows}` : map.asset;
+    if (name === this.shownImage) return moved;
+    this.shownImage = name;
     for (const key of [...this.tiles.keys()]) this.drop(key);
     this.generation++;
-    this.scene = scene;
-    const walls = Float32Array.from([...scene.walls.values()].flatMap((w) => (w.kind === 'wall' || w.hidden ? [w.x1, w.y1, w.x2, w.y2] : [])));
-    this.pixelsPerCell = MAP_IMAGE_SIZE / Math.max(scene.cols, scene.rows);
-    this.worker.postMessage({ type: 'image', size: MAP_IMAGE_SIZE, cols: scene.cols, rows: scene.rows, walls } satisfies MapImageRequest);
+    if (map) {
+      this.image = map;
+    } else {
+      const width = Math.ceil(scene.cols * cell), height = Math.ceil(scene.rows * cell);
+      this.image = { asset: 'floor', width, height, levels: 1 + Math.max(0, Math.ceil(Math.log2(Math.max(width, height) / TILE))) };
+    }
+    if (painted) {
+      // Real maps show their walls, so the demo map does too. Doors are drawn as markers.
+      const walls = map ? [...scene.walls.values()].flatMap((w) => (w.kind === 'wall' || w.hidden ? [w.x1, w.y1, w.x2, w.y2] : [])) : [];
+      const { width, height } = this.image;
+      this.worker.postMessage({ type: 'image', scale: cell, width, height, cols: scene.cols, rows: scene.rows, walls: Float32Array.from(walls) } satisfies MapImageRequest);
+    }
+    return true;
   }
 
   /** Returns whether the picture changed. */
   update(view: Viewport): boolean {
-    const scene = this.scene!;
+    const image = this.image!;
     this.frame++;
     for (let i = 0; i < UPLOADS_PER_FRAME && this.arrived.length; i++) this.accept(this.arrived.shift()!);
 
-    const wanted = Math.min(this.levels, Math.max(0, Math.floor(Math.log2(this.pixelsPerCell / view.scale))));
+    const top = image.levels - 1;
+    const wanted = Math.min(top, Math.max(0, Math.floor(Math.log2(this.pixelsPerCell / view.scale))));
     // The coarsest level stays loaded as a backdrop while finer tiles arrive.
-    let complete = this.request(scene, this.levels, { ...view, x: 0, y: 0, width: scene.cols, height: scene.rows });
-    if (wanted !== this.levels) complete = this.request(scene, wanted, view) && complete;
+    let complete = this.request(image, top, 0, 0, image.width, image.height);
+    if (wanted !== top) {
+      const k = this.pixelsPerCell;
+      const x = (view.x - this.originX) * k, y = (view.y - this.originY) * k;
+      complete = this.request(image, wanted, x, y, x + view.width * k, y + view.height * k) && complete;
+    }
 
     let shown = '';
     for (const [key, t] of this.tiles) {
@@ -86,11 +120,11 @@ export class TileLayer {
     return changed;
   }
 
-  private request(scene: SceneState, level: number, v: Viewport): boolean {
+  /** Asks for the tiles of one level in an area given in image pixels. */
+  private request(image: MapImage, level: number, left: number, top: number, right: number, bottom: number): boolean {
     const pixels = TILE * 2 ** level;
-    const span = pixels / this.pixelsPerCell;
-    const x0 = Math.max(0, Math.floor(v.x / span)), x1 = Math.min(Math.ceil(scene.cols / span), Math.ceil((v.x + v.width) / span));
-    const y0 = Math.max(0, Math.floor(v.y / span)), y1 = Math.min(Math.ceil(scene.rows / span), Math.ceil((v.y + v.height) / span));
+    const x0 = Math.max(0, Math.floor(left / pixels)), x1 = Math.ceil(Math.min(image.width, right) / pixels);
+    const y0 = Math.max(0, Math.floor(top / pixels)), y1 = Math.ceil(Math.min(image.height, bottom) / pixels);
     let complete = true;
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
@@ -105,9 +139,10 @@ export class TileLayer {
         if (this.inFlight >= MAX_IN_FLIGHT) continue;
         this.inFlight++;
         this.tiles.set(key, { level, sprite: null, lastUsed: this.frame });
-        this.worker.postMessage({
-          type: 'tile', key, x: x * pixels, y: y * pixels, span: pixels, size: TILE,
-        } satisfies TileRequest);
+        this.worker.postMessage(image.asset === 'demo' || image.asset === 'floor'
+          ? { type: 'tile', key, x: x * pixels, y: y * pixels, span: pixels, size: TILE } satisfies TileRequest
+          // The server counts levels from the smallest.
+          : { type: 'fetch', key, url: `${location.origin}/assets/${image.asset}/${image.levels - 1 - level}/${x}_${y}.webp` } satisfies FetchRequest);
       }
     }
     return complete;
@@ -120,10 +155,11 @@ export class TileLayer {
       return;
     }
     const [, level, x, y] = key.split('/').map(Number) as [number, number, number, number];
-    const span = (TILE * 2 ** level) / this.pixelsPerCell;
+    const scale = 2 ** level;
     const sprite = new Sprite(new Texture({ source: new ImageSource({ resource: bitmap, alphaMode: 'premultiplied-alpha' }) }));
-    sprite.position.set(x * span, y * span);
-    sprite.setSize(span);
+    sprite.position.set(x * TILE * scale, y * TILE * scale);
+    // Tiles at the right and bottom edge are smaller.
+    sprite.setSize(bitmap.width * scale, bitmap.height * scale);
     sprite.zIndex = -level;
     tile.sprite = sprite;
     this.container.addChild(sprite);

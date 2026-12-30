@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  Exploration, TEST_SCENES, VisionEngine, angleKey, applyEvent, blocksSight, buildSegments, canMoveToken, computeVisibility,
+  DEFAULT_GRID, Exploration, NO_INITIATIVE, TEST_SCENES, VisionEngine, angleKey, applyEvent, blocksSight, buildSegments, canMoveToken, computeVisibility,
   createTestScene, lightLevelAt, pathBlocked, perceivedAt, perceivedToken, polygonContains, random,
   type CampaignState, type Light, type SceneState, type Token, type Wall,
 } from '../src/index';
@@ -8,12 +8,12 @@ import {
 const wall = (id: string, x1: number, y1: number, x2: number, y2: number, extra: Partial<Wall> = {}): Wall =>
   ({ id, x1, y1, x2, y2, kind: 'wall', open: false, hidden: false, ...extra });
 const token = (id: string, x: number, y: number, extra: Partial<Token> = {}): Token =>
-  ({ id, name: id, x, y, size: 1, art: 0, viewer: true, sight: null, darkvision: 0, lowLight: false, hidden: false, ...extra });
+  ({ id, name: id, x, y, size: 1, rotation: 0, image: null, viewer: true, sight: null, darkvision: 0, lowLight: false, hidden: false, ...extra });
 const light = (id: string, x: number, y: number, extra: Partial<Light> = {}): Light =>
   ({ id, x, y, carrier: null, bright: 2, low: 4, on: true, ...extra });
 const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((i) => [i.id, i]));
 const scene = (o: { walls?: Wall[]; tokens?: Token[]; lights?: Light[]; ambient?: 0 | 1 | 2 }): SceneState => ({
-  id: 's', name: 's', cols: 20, rows: 20, ambient: o.ambient ?? 2, ruleSet: null,
+  id: 's', name: 's', cols: 20, rows: 20, map: null, grid: DEFAULT_GRID, arrival: [10, 10], ambient: o.ambient ?? 2, ruleSet: null,
   walls: byId(o.walls ?? []), tokens: byId(o.tokens ?? []), objects: new Map(), lights: byId(o.lights ?? []),
 });
 
@@ -179,9 +179,9 @@ describe('incremental updates', () => {
         s = applyEvent(s, { type: 'light.toggled', id, on: !s.lights.get(id)!.on });
       } else if (pick === 3) {
         const x = rnd() * 99, y = rnd() * 99;
-        s = applyEvent(s, { type: 'wall.added', wall: wall(`n${i}`, x, y, x + 1, y + rnd()) });
+        s = applyEvent(s, { type: 'items.added', kind: 'walls', items: [wall(`n${i}`, x, y, x + 1, y + rnd())] });
       } else {
-        s = applyEvent(s, { type: 'wall.removed', id: `n${i - 1}` });
+        s = applyEvent(s, { type: 'items.removed', kind: 'walls', ids: [`n${i - 1}`] });
       }
       const got = engine.update(s, 'dnd5e');
       const want = new VisionEngine().update(s, 'dnd5e');
@@ -257,7 +257,7 @@ describe('exploration', () => {
     for (let i = 0; i < 60; i++) {
       const l = s.lights.get(`l${Math.floor(rnd() * 32)}`)!;
       const d = doors[Math.floor(rnd() * doors.length)];
-      if (i % 20 === 19) s = applyEvent(s, { type: 'scene.ambient', ambient: i === 39 ? 0 : 1 });
+      if (i % 20 === 19) s = applyEvent(s, { type: 'scene.changed', change: { ambient: i === 39 ? 0 : 1 } });
       else if (i % 3 === 0) s = applyEvent(s, { type: 'light.toggled', id: l.id, on: !l.on });
       else if (i % 3 === 1 && d) s = applyEvent(s, { type: 'door.toggled', id: d.id, open: !s.walls.get(d.id)!.open });
       else s = applyEvent(s, { type: 'token.moved', id: `t${i % 8}`, path: [[1, 1], [30 + rnd() * 40, 30 + rnd() * 40]] });
@@ -305,7 +305,10 @@ describe('exploration', () => {
 });
 
 describe('movement', () => {
-  const campaign: CampaignState = { activeScene: 's', ruleSet: 'dnd5e', playerMovement: true, grants: new Map([['a', ['alice']]]) };
+  const campaign: CampaignState = {
+    id: 'c', name: 'c', activeScene: 's', nextScene: null, ruleSet: 'dnd5e', playerMovement: true, grants: new Map([['a', ['alice']]]),
+    seats: new Map(), scenes: [], initiative: NO_INITIATIVE,
+  };
 
   it('requires a grant and the movement switch for players', () => {
     expect(canMoveToken('player', 'alice', campaign, 'a')).toBe(true);

@@ -1,11 +1,12 @@
-import { Exploration, VisionEngine, applyEvent, type RuleSet, type SceneEvent, type SceneState } from '@vtt/shared';
+import { ExplorationTracker, decodeExplored, fromBase64, type RuleSet, type SceneEvent, type SceneState } from '@vtt/shared';
 
 /** Follows the same events as the page, so that recording explored areas never delays a frame. */
 export type ExplorationRequest =
-  | { type: 'open'; scene: SceneState; rules: RuleSet }
+  /** Without `explored`, continues the record this worker already has of the scene. */
+  | { type: 'open'; scene: SceneState; rules: RuleSet; recording: boolean; explored?: string }
   | { type: 'event'; event: SceneEvent; rules: RuleSet }
   | { type: 'rules'; rules: RuleSet }
-  | { type: 'reset'; value: 0 | 255 };
+  | { type: 'record'; on: boolean };
 
 export interface ExplorationResult {
   sceneId: string;
@@ -21,10 +22,8 @@ export interface ExplorationResult {
 
 const SLICE_MS = 12;
 const page = self as unknown as Worker;
-const explorations = new Map<string, Exploration>();
-const engine = new VisionEngine();
-let scene: SceneState;
-let current: Exploration;
+const trackers = new Map<string, ExplorationTracker>();
+let current: ExplorationTracker;
 let handled = 0;
 let ms = 0;
 let scheduled = false;
@@ -36,41 +35,42 @@ function schedule() {
   setTimeout(() => {
     scheduled = false;
     const start = performance.now();
-    current.process(SLICE_MS);
-    const data = current.data.slice();
+    const { exploration, scene } = current;
+    exploration.process(SLICE_MS);
+    const data = exploration.data.slice();
     ms += performance.now() - start;
     page.postMessage({
-      sceneId: scene.id, width: current.width, height: current.height, data, handled, pending: current.pending, ms,
+      sceneId: scene.id, width: exploration.width, height: exploration.height, data, handled, pending: exploration.pending, ms,
     } satisfies ExplorationResult, [data.buffer]);
     ms = 0;
-    if (current.pending) schedule();
+    if (exploration.pending) schedule();
   });
 }
 
 self.onmessage = ({ data: request }: MessageEvent<ExplorationRequest>) => {
   const start = performance.now();
-  const before = engine.current;
   switch (request.type) {
     case 'open': {
-      // Nobody watches the old scene any more, but its record has to be complete.
-      current?.process(Infinity);
-      scene = request.scene;
-      current = explorations.get(scene.id) ?? new Exploration(scene.cols, scene.rows);
-      explorations.set(scene.id, current);
-      current.add(engine.update(scene, request.rules));
+      const { scene, rules, recording, explored } = request;
+      const known = explored === undefined ? trackers.get(scene.id) : undefined;
+      current?.record(false);
+      // Records from the server arrive with every opening, so there is no need to keep them.
+      if (explored !== undefined) trackers.clear();
+      current = known ?? new ExplorationTracker(scene, rules, false);
+      if (explored) current.exploration.restore(decodeExplored(fromBase64(explored), current.exploration.data.length));
+      current.setRules(rules);
+      current.record(recording);
+      trackers.set(scene.id, current);
       break;
     }
     case 'event':
-      scene = applyEvent(scene, request.event);
-      current.add(engine.update(scene, request.rules), before);
-      if (request.event.type === 'token.moved') current.queuePath(engine.current, request.event.id, request.event.path);
+      current.apply(request.event, request.rules);
       break;
     case 'rules':
-      current.add(engine.update(scene, request.rules), before);
+      current.setRules(request.rules);
       break;
-    case 'reset':
-      current.reset(request.value);
-      current.add(engine.current);
+    case 'record':
+      current.record(request.on);
       break;
   }
   handled++;

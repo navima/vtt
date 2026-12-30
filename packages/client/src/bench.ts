@@ -1,8 +1,7 @@
-import { TEST_SCENES, TOKEN_ART, random } from '@vtt/shared';
+import { DEMO_MAP_SIZE, TEST_SCENES, TOKEN_ART, random } from '@vtt/shared';
 import { TOKEN_IMAGE_SIZE } from './art';
-import type { Game } from './game';
+import type { LocalGame } from './game';
 import { summarize, type Perf, type Summary } from './perf';
-import { MAP_IMAGE_SIZE } from './tiles';
 import type { MapView } from './view';
 
 export interface BenchReport {
@@ -19,7 +18,7 @@ const nextFrame = () => new Promise<number>((r) => requestAnimationFrame(r));
 const FRAMES = 120;
 
 /** Runs the same scripted activity on every scene. The scenes keep the changes it makes until the page is reloaded. */
-export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuName: string, onPhase: (text: string) => void): Promise<BenchReport> {
+export async function runBenchmark(game: LocalGame, view: MapView, perf: Perf, gpuName: string, onPhase: (text: string) => void): Promise<BenchReport> {
   const phases: BenchReport['phases'] = [];
   const loaded = async () => {
     for (let i = 0; !(i > 10 && view.tiles.loaded && !game.exploration.busy); i++) {
@@ -104,14 +103,14 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
       await run('doors', (i) => {
         if (i % 6) return;
         const d = doors[(i / 6) % doors.length]!;
-        game.dmEvent({ type: 'door.toggled', id: d.id, open: !game.scene.walls.get(d.id)!.open });
+        game.edit({ type: 'door.toggled', id: d.id, open: !game.scene.walls.get(d.id)!.open });
       });
     }
     const lights = [...game.scene.lights.values()].filter((l) => !l.carrier);
     await run('lights', (i) => {
       if (i % 6) return;
       const l = lights[(i / 6) % lights.length]!;
-      game.dmEvent({ type: 'light.toggled', id: l.id, on: !game.scene.lights.get(l.id)!.on });
+      game.edit({ type: 'light.toggled', id: l.id, on: !game.scene.lights.get(l.id)!.on });
     });
     await run('annotations', (i) => {
       for (let k = 0; k < 9; k++) {
@@ -142,7 +141,7 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
     gpu: gpuName,
     screen: `${view['width']}x${view['height']}`,
     motion,
-    images: `${MAP_IMAGE_SIZE} px map, ${TOKEN_ART} token images of ${TOKEN_IMAGE_SIZE} px`,
+    images: `${DEMO_MAP_SIZE} px map, ${TOKEN_ART} token images of ${TOKEN_IMAGE_SIZE} px`,
     phases,
     timings,
     budgets: [

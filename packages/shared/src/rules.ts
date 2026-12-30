@@ -1,4 +1,4 @@
-import type { CampaignState, Level, Point, Role, RuleSet, SceneState, Token, Wall } from './types';
+import type { CampaignState, Level, Point, Role, RuleSet, SceneState, Token, Wall } from './types.ts';
 
 /** Perceived level for an actual level of [darkness, low light, bright]. */
 export type SenseTable = readonly [Level, Level, Level];

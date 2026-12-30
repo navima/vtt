@@ -1,4 +1,6 @@
-import type { Level, Light, MapObject, SceneState, Token, Wall } from './types';
+import { DEFAULT_GRID } from './layout.ts';
+import { newId } from './protocol.ts';
+import type { Level, Light, MapObject, SceneState, Token, Wall } from './types.ts';
 
 export function random(seed: number): () => number {
   let a = seed;
@@ -26,6 +28,8 @@ export interface TestSceneOptions {
 }
 
 const ROOM = 10;
+/** Width and height of the generated map picture, a typical 4K battle map. */
+export const DEMO_MAP_SIZE = 4096;
 
 /** Number of different token pictures: 8 heroes, the rest creatures. */
 export const TOKEN_ART = 64;
@@ -88,7 +92,8 @@ export function createTestScene(o: TestSceneOptions): SceneState {
       id, x, y, viewer,
       name: viewer ? `Hero ${i + 1}` : `Creature ${i + 1}`,
       size: !viewer && rnd() < 0.1 ? 2 : 1,
-      art: viewer ? i % 8 : 8 + Math.floor(rnd() * (TOKEN_ART - 8)),
+      rotation: 0,
+      image: `art:${viewer ? i % 8 : 8 + Math.floor(rnd() * (TOKEN_ART - 8))}`,
       sight: null,
       darkvision: viewer && i % 4 === 1 ? 12 : 0,
       lowLight: viewer && i % 4 === 2,
@@ -98,7 +103,9 @@ export function createTestScene(o: TestSceneOptions): SceneState {
   const objects = new Map<string, MapObject>();
   for (let i = 0; i < o.objects; i++) {
     const [x, y] = freeCell(0, 0, s);
-    objects.set(`o${i}`, { id: `o${i}`, name: `Object ${i + 1}`, x, y, size: 1, art: Math.floor(rnd() * 4), hidden: rnd() < 0.5 });
+    objects.set(`o${i}`, {
+      id: `o${i}`, name: `Object ${i + 1}`, x, y, size: 1, rotation: 0, note: '', image: `art:${Math.floor(rnd() * 4)}`, hidden: rnd() < 0.5,
+    });
   }
   const lights = new Map<string, Light>();
   const carried = Math.min(Math.floor(o.viewers / 2), o.lights);
@@ -110,6 +117,9 @@ export function createTestScene(o: TestSceneOptions): SceneState {
   }
   return {
     id: o.id, name: o.name, cols: s, rows: s, ambient: o.ambient, ruleSet: null, walls, tokens, objects, lights,
+    map: { asset: 'demo', width: DEMO_MAP_SIZE, height: DEMO_MAP_SIZE, levels: 4 },
+    grid: { ...DEFAULT_GRID, size: DEMO_MAP_SIZE / s },
+    arrival: [middle + ROOM / 2 + 0.5, middle + ROOM / 2 + 0.5],
   };
 }
 
@@ -121,3 +131,18 @@ export const TEST_SCENES: readonly TestSceneOptions[] = [
   { id: 'night', name: 'Field at night (design scale)', seed: 3, ...DESIGN, ambient: 0, layout: 'open' },
   { id: 'stress', name: 'Stress (3x design scale)', seed: 4, size: 160, walls: 3000, tokens: 600, viewers: 16, lights: 96, objects: 600, ambient: 0, layout: 'open' },
 ];
+
+/** A small dungeon to try things out with. */
+export const DEMO_SCENE: TestSceneOptions = {
+  id: 'demo', name: 'Demo dungeon', seed: 7, size: 40, walls: 88, tokens: 10, viewers: 4, lights: 10, objects: 8, ambient: 0, layout: 'rooms',
+};
+
+/** The same content under new IDs, since IDs are unique within a campaign. */
+export function copyScene(scene: SceneState, name: string): SceneState {
+  const ids = new Map<string, string>();
+  const fresh = (id: string) => ids.get(id) ?? ids.set(id, newId()).get(id)!;
+  const copy = <T extends { id: string }>(items: ReadonlyMap<string, T>) =>
+    new Map([...items.values()].map((i) => [fresh(i.id), { ...i, id: fresh(i.id) }]));
+  const lights = [...copy(scene.lights).values()].map((l) => [l.id, l.carrier ? { ...l, carrier: fresh(l.carrier) } : l] as const);
+  return { ...scene, id: newId(), name, walls: copy(scene.walls), tokens: copy(scene.tokens), objects: copy(scene.objects), lights: new Map(lights) };
+}

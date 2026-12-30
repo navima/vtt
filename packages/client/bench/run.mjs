@@ -24,7 +24,7 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.stack));
   page.on('console', (m) => ['error', 'warning'].includes(m.type()) && errors.push(m.text()));
-  await page.goto(`http://127.0.0.1:${port}/?bench${motion ? `&motion=${motion}` : ''}`);
+  await page.goto(`http://127.0.0.1:${port}/sandbox?bench${motion ? `&motion=${motion}` : ''}`);
   await page.waitForFunction(() => window.benchReport, null, { timeout: 180_000 }).catch((e) => errors.push(e.message));
   if (errors.length) console.log('Browser errors:\n' + [...new Set(errors)].join('\n'));
   const report = await page.evaluate(() => window.benchReport);

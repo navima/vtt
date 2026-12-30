@@ -1,5 +1,5 @@
-import { blocksSight } from './rules';
-import type { Wall } from './types';
+import { blocksSight } from './rules.ts';
+import type { Wall } from './types.ts';
 
 /**
  * Walls split wherever they cross. The sweep relies on segments meeting only at

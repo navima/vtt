@@ -1,0 +1,140 @@
+import type {
+  CampaignEvent, CampaignSettings, CampaignState, Grid, InitiativeEntry, Level, MapImage, Point, Role, RuleSet, SceneEdit, SceneEvent, SceneState, Seat,
+} from './types.ts';
+
+/** Maps travel as lists, which also keeps their order. */
+type Wire<T, K extends keyof T> = Omit<T, K> & { [P in K]: T[P] extends ReadonlyMap<string, infer V> ? readonly V[] : never };
+export type WireScene = Wire<SceneState, 'walls' | 'tokens' | 'objects' | 'lights'>;
+export type WireCampaign = Omit<Wire<CampaignState, 'seats'>, 'grants'> & { grants: readonly (readonly [string, readonly string[]])[] };
+
+export function packScene(s: SceneState): WireScene {
+  return { ...s, walls: [...s.walls.values()], tokens: [...s.tokens.values()], objects: [...s.objects.values()], lights: [...s.lights.values()] };
+}
+
+const byId = <T extends { id: string }>(items: readonly T[]): ReadonlyMap<string, T> => new Map(items.map((i) => [i.id, i]));
+
+export function unpackScene(s: WireScene): SceneState {
+  return { ...s, walls: byId(s.walls), tokens: byId(s.tokens), objects: byId(s.objects), lights: byId(s.lights) };
+}
+
+export function packCampaign(c: CampaignState): WireCampaign {
+  return { ...c, seats: [...c.seats.values()], grants: [...c.grants] };
+}
+
+export function unpackCampaign(c: WireCampaign): CampaignState {
+  return { ...c, seats: byId(c.seats), grants: new Map(c.grants) };
+}
+
+/** Fingerprint for detecting that a client has drifted from the server. */
+export function sceneChecksum(s: SceneState): number {
+  const sort = <T extends { id: string }>(items: readonly T[]) => items.map((i) => Object.entries(i).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const w = packScene(s);
+  const text = JSON.stringify([w.id, w.name, w.cols, w.rows, w.ambient, w.ruleSet, w.arrival, w.map?.asset, w.grid.size, sort(w.walls), sort(w.tokens), sort(w.objects), sort(w.lights)]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
+/** What a client asks for. Everything except the first two is for the DM only. */
+export type Command =
+  | { type: 'token.move'; scene: string; id: string; path: readonly Point[] }
+  | { type: 'token.rotate'; scene: string; id: string; rotation: number }
+  | { type: 'scene.edit'; scene: string; events: readonly SceneEdit[] }
+  | { type: 'scene.create'; name: string; from: 'blank' | 'demo' | { asset: string } }
+  | { type: 'scene.duplicate'; id: string }
+  | { type: 'scene.delete'; id: string }
+  | { type: 'scene.order'; ids: readonly string[] }
+  | { type: 'scene.layout'; scene: string; asset?: string; grid?: Partial<Grid>; cols?: number; rows?: number }
+  | { type: 'scene.activate'; id: string; tokens: readonly string[] }
+  | { type: 'campaign.change'; change: Partial<CampaignSettings> }
+  | { type: 'seat.create'; name: string }
+  | { type: 'seat.change'; id: string; change: Partial<Pick<Seat, 'name' | 'colour' | 'muted'>> }
+  | { type: 'seat.remove'; id: string }
+  /** Replaces the seat's invite and ends its sessions. The reply holds the new secret. */
+  | { type: 'seat.invite'; id: string }
+  | { type: 'token.grant'; token: string; seats: readonly string[] }
+  | { type: 'initiative.save'; entries: readonly InitiativeEntry[] }
+  | { type: 'initiative.remove'; ids: readonly string[] }
+  | { type: 'initiative.reorder'; id: string; by: 1 | -1 }
+  | { type: 'initiative.advance'; by: 1 | -1 }
+  | { type: 'initiative.clear' }
+  | { type: 'strokes.clear' };
+
+export interface CommandResult {
+  /** Of a scene or seat that was created. */
+  id?: string;
+  /** Invite secret. */
+  secret?: string;
+}
+
+export type ClientMessage =
+  /** First message after connecting. The other fields are missing when the client has no state yet. */
+  | { t: 'hello'; epoch?: string; scene?: string; campaignSeq?: number; sceneSeq?: number }
+  | { t: 'command'; id: number; command: Command }
+  /** DM only: follow another scene. */
+  | { t: 'open'; scene: string }
+  /** Null ends the preview. */
+  | { t: 'drag'; id: string; at: Point | null }
+  | { t: 'stroke'; id: string; points: readonly number[]; ended: boolean }
+  | { t: 'ping' };
+
+export type StreamEvent =
+  | { stream: 'campaign'; seq: number; event: CampaignEvent }
+  | { stream: 'scene'; seq: number; event: SceneEvent };
+
+export interface SceneSnapshot {
+  scene: WireScene;
+  seq: number;
+  /** Encoded by encodeExplored. */
+  explored: string;
+}
+
+export type ServerMessage =
+  | {
+    t: 'welcome'; epoch: string; seat: string; role: Role;
+    /** Where other people reach the server, for invite links. DM only. */
+    address?: string;
+    /** Missing when the events below are enough to catch up. */
+    snapshot?: { campaign: WireCampaign; seq: number; open: SceneSnapshot };
+    events: readonly StreamEvent[];
+  }
+  /** Everything one command changed, so that nobody sees half of it. */
+  | { t: 'update'; events: readonly StreamEvent[]; open?: SceneSnapshot; reply?: { id: number; result?: CommandResult } }
+  | { t: 'rejected'; id: number; reason: string }
+  | { t: 'drag'; id: string; at: Point | null }
+  | { t: 'stroke'; seat: string; id: string; points: readonly number[]; ended: boolean }
+  | { t: 'strokes.clear' }
+  /** Seats that are connected. */
+  | { t: 'presence'; seats: readonly string[] }
+  | { t: 'check'; scene: string; seq: number; checksum: number }
+  | { t: 'pong' };
+
+/** Reasons for closing a connection that reconnecting cannot fix. */
+export const CLOSE_SIGNED_OUT = 4001;
+
+export interface UploadedImage {
+  id: string;
+  kind: 'map' | 'image';
+  name: string;
+  width: number;
+  height: number;
+  levels: number;
+}
+
+/** What GET /api/me lists. */
+export interface Membership {
+  campaign: string;
+  name: string;
+  role: Role;
+}
+
+export function newId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => (b % 36).toString(36)).join('') + Date.now().toString(36).slice(-4);
+}
+
+export const LIGHT_LEVELS: Record<Level, string> = { 2: 'Bright', 1: 'Low light', 0: 'Darkness' };
+export const RULE_SETS: Record<RuleSet, string> = { dnd5e: 'D&D 5e', pf2e: 'Pathfinder 2e' };
+
+export function mapImageOf(image: UploadedImage): MapImage {
+  return { asset: image.id, width: image.width, height: image.height, levels: image.levels };
+}

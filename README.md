@@ -1,39 +1,128 @@
 # VTT
 
-Performance-oriented virtual tabletop. The design is in [docs/design.md](docs/design.md).
+Self-hosted virtual tabletop with shared fog of war, dynamic light and line of sight. One DM, their players and any number of spectators share a battle map in the browser. Light and vision follow D&D 5e or Pathfinder 2e rules.
 
-The current state is milestone 1: a browser-only prototype of the map canvas, for performance testing. It has no server, saving, invites or initiative tracker yet. Maps are generated test scenes.
+The design and its reasons are in [docs/design.md](docs/design.md).
 
-## Run
+## Install and run
 
-Needs Node.js 24. Browser tests and benchmarks use an installed Microsoft Edge.
+Needs [Node.js](https://nodejs.org) 24 or later.
 
 ```sh
 npm install
-npm run dev      # development server
-npm test         # unit tests
-npm run check    # type check
-npm run smoke    # drives the built app in a browser
-npm run bench    # benchmark in a browser, about 35 seconds
+npm run build
+npm start
 ```
 
-## Controls
+The server prints a link. Open it to become the DM. It works once; `npm start -- dm-link` prints a new one, for example for a second device.
+
+Players need a browser with WebGL 2. Tested with Microsoft Edge.
+
+### Settings
+
+Set these as environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VTT_PORT` | `3000` | Port to listen on |
+| `VTT_HOST` | `0.0.0.0` | Network address to listen on |
+| `VTT_DATA` | `data` in this directory | Where everything is stored |
+| `VTT_PUBLIC_URL` | guessed from the network | Address players use, such as `https://vtt.example.org`. Needed behind a proxy, a tunnel or Docker |
+
+### Docker
+
+```sh
+docker build -t vtt .
+docker run -d --name vtt -p 3000:3000 -v vtt-data:/data -e VTT_PUBLIC_URL=http://192.168.1.20:3000 vtt
+docker logs vtt     # shows the DM link
+```
+
+Replace the address with the one players use to reach your computer.
+
+### Playing over the internet
+
+Do not expose the server without encryption. Either of these provides it:
+
+- **Reverse proxy.** Forward ports 80 and 443 to your computer, point a domain at it and run [Caddy](https://caddyserver.com) with this `Caddyfile`. It obtains the certificate by itself.
+
+  ```
+  vtt.example.org {
+      reverse_proxy 127.0.0.1:3000
+  }
+  ```
+
+- **Tunnel.** Needs neither a domain nor open ports. With [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) installed, `cloudflared tunnel --url http://127.0.0.1:3000` prints a public address, which changes on every start.
+
+In both cases, start the server with `VTT_PUBLIC_URL` set to the public address and `VTT_HOST=127.0.0.1`.
+
+### Backups
+
+```sh
+npm start -- backup path/to/empty/directory
+```
+
+This also works while the server runs. To restore, stop the server and use the copy as the data directory. With Docker, run `docker exec vtt node packages/server/src/main.ts backup /data/backup-1`, then `docker cp vtt:/data/backup-1 .`.
+
+### More campaigns
+
+`npm start -- create "Name"` creates another campaign and prints its DM link. `npm start -- help` lists all commands.
+
+## Preparing and running a game
+
+1. **People:** enter a player's name and send them the link that appears. Create a link for spectators if you want any.
+2. **Scenes:** choose "New from image…". Set the cell size and offset until the grid matches the picture, then the ambient light.
+3. Draw the **walls** (W) from corner to corner. Doors and windows are types of wall.
+4. Place **tokens** (T). For each character, turn on "Party member", set its senses and choose who may move it.
+5. Place **lights** (L) and **objects** (O). Objects start hidden; press H to reveal them.
+6. Press **Activate** to take everyone there. Party tokens can come along to the arrival point.
+
+Players do not see what you do on a scene that is not active. "Player view" shows you what they see.
+
+Hidden things are hidden on screen only. A player who inspects the program in their browser can find them.
+
+### Controls
 
 | Input | Action |
 |---|---|
 | Drag a token | Move it. Alt bypasses snapping |
 | Drag the map, or right-drag anywhere | Pan |
-| Wheel | Zoom |
-| Click a door or light (DM) | Open/close, on/off |
-| Click an object or token, Shift-click a door (DM) | Select |
-| H (DM) | Hide or reveal the selection |
-| M (DM) | Player movement on/off |
-| V, D, W | Move, draw and wall tools |
-| F | Fit the map |
+| Wheel, F | Zoom, show the whole map |
+| V, D, R | Move, draw, measure |
+| Q, E | Rotate the selected token |
+| Esc | End the current action, then the tool, then the selection |
 
-In the player view you control tokens A and B.
+For the DM:
 
-## Benchmark
+| Input | Action |
+|---|---|
+| Click a door or light | Open or close, switch on or off |
+| Click a token or object, Shift-click anything | Select |
+| Shift-drag on the map | Select an area |
+| Right-click | Menu |
+| W, T, O, L | Wall, token, object, light |
+| H, Delete | Hide or reveal, delete the selection |
+| M | Player movement on or off |
+| N | Next turn |
+
+## Development
+
+```sh
+npm run dev      # server and client with live reload, at http://localhost:5173
+npm test         # unit and server tests
+npm run check    # type check
+npm run smoke    # rendering tests in a browser
+npm run e2e      # a session with DM, player and spectator in three browsers
+npm run load     # 5 sessions of 19 clients against one server, 20 seconds
+npm run bench    # rendering benchmark, about 35 seconds
+```
+
+Browser tests and benchmarks use an installed Microsoft Edge. `/sandbox` shows generated test scenes with timings, without using the server's data.
+
+- `packages/shared`: state, rules, line of sight, exploration and messages. Used by both sides.
+- `packages/server`: sessions, storage, images and the command line. Node runs the TypeScript directly.
+- `packages/client`: map canvas, panels and benchmark.
+
+### Benchmark
 
 Close other programs first, and run one benchmark at a time. Results are also written to `test-results/bench.json`. Start it on the machine itself: over SSH, the frame interval is not meaningful.
 
@@ -45,8 +134,3 @@ npm run bench -- --adapter=0,112526    # use a specific graphics adapter
 ```
 
 On Windows, adapter IDs are the `AdapterLuid` values under `HKLM\SOFTWARE\Microsoft\DirectX`. They change after a restart. The first line of the output names the adapter that was used.
-
-## Layout
-
-- `packages/shared`: scene state, rules, line of sight, exploration and test scenes. Will also run on the server.
-- `packages/client`: canvas, input, control panel and benchmark.

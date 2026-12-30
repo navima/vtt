@@ -1,4 +1,4 @@
-import type { RuleSet, SceneEvent, SceneState } from '@vtt/shared';
+import { applyEvent, type RuleSet, type SceneEvent, type SceneState } from '@vtt/shared';
 import type { ExplorationRequest, ExplorationResult } from './explorationWorker';
 import type { Perf } from './perf';
 
@@ -48,12 +48,14 @@ export class ExplorationClient {
     return cx >= 0 && cy >= 0 && cx < width && cy < height && data[cy * width + cx]! > 0;
   }
 
-  open(scene: SceneState, rules: RuleSet) {
+  /** `explored` is the server's record. Without it, the worker continues its own. */
+  open(scene: SceneState, rules: RuleSet, recording: boolean, explored?: string) {
     this.scene = scene;
-    this.send({ type: 'open', scene, rules });
+    this.send({ type: 'open', scene, rules, recording, explored });
   }
 
   apply(event: SceneEvent, rules: RuleSet) {
+    this.scene = applyEvent(this.scene, event);
     this.send({ type: 'event', event, rules });
   }
 
@@ -61,8 +63,8 @@ export class ExplorationClient {
     this.send({ type: 'rules', rules });
   }
 
-  reset(value: 0 | 255) {
-    this.send({ type: 'reset', value });
+  record(on: boolean) {
+    this.send({ type: 'record', on });
   }
 
   private send(request: ExplorationRequest) {

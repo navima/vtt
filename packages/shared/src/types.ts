@@ -2,6 +2,7 @@
 export type Level = 0 | 1 | 2;
 export type RuleSet = 'dnd5e' | 'pf2e';
 export type Role = 'dm' | 'player' | 'spectator';
+export type Point = readonly [x: number, y: number];
 
 /** All positions and distances are in grid cells. */
 export interface Wall {
@@ -22,7 +23,10 @@ export interface Token {
   readonly x: number;
   readonly y: number;
   readonly size: number;
-  readonly art: number;
+  /** Degrees, clockwise. */
+  readonly rotation: number;
+  /** Asset ID, `art:<number>` for a built-in picture, or null for one made from the name. */
+  readonly image: string | null;
   readonly viewer: boolean;
   /** null = unlimited, 0 = blind */
   readonly sight: number | null;
@@ -38,7 +42,10 @@ export interface MapObject {
   readonly x: number;
   readonly y: number;
   readonly size: number;
-  readonly art: number;
+  readonly rotation: number;
+  readonly image: string | null;
+  /** For the DM only. */
+  readonly note: string;
   readonly hidden: boolean;
 }
 
@@ -55,11 +62,36 @@ export interface Light {
   readonly on: boolean;
 }
 
+export interface MapImage {
+  /** Asset ID, or `demo` for a generated picture. */
+  readonly asset: string;
+  readonly width: number;
+  readonly height: number;
+  /** Number of zoom levels, each half the size of the one before. */
+  readonly levels: number;
+}
+
+export interface Grid {
+  /** Image pixels per cell. */
+  readonly size: number;
+  /** Image pixels from the image's corner to the first grid lines, less than one cell. */
+  readonly offsetX: number;
+  readonly offsetY: number;
+  /** What one cell measures in the game world. */
+  readonly distance: number;
+  readonly unit: string;
+  readonly snap: boolean;
+}
+
 export interface SceneState {
   readonly id: string;
   readonly name: string;
   readonly cols: number;
   readonly rows: number;
+  readonly map: MapImage | null;
+  readonly grid: Grid;
+  /** Where the party appears when it is brought here. */
+  readonly arrival: Point;
   readonly ambient: Level;
   /** null = inherit from the campaign */
   readonly ruleSet: RuleSet | null;
@@ -69,23 +101,91 @@ export interface SceneState {
   readonly lights: ReadonlyMap<string, Light>;
 }
 
+export interface Items {
+  walls: Wall;
+  tokens: Token;
+  objects: MapObject;
+  lights: Light;
+}
+export type ItemKind = keyof Items;
+export type HideableKind = 'walls' | 'tokens' | 'objects';
+export const ITEM_KINDS: readonly ItemKind[] = ['walls', 'tokens', 'objects', 'lights'];
+
+export type ItemsAdded = { [K in ItemKind]: { type: 'items.added'; kind: K; items: readonly Items[K][] } }[ItemKind];
+export type ItemChanged = { [K in ItemKind]: { type: 'item.changed'; kind: K; id: string; change: Partial<Omit<Items[K], 'id'>> } }[ItemKind];
+export type SceneSettings = Pick<SceneState, 'name' | 'ambient' | 'ruleSet' | 'arrival'>;
+
+/** What the DM may send as it is. The server derives the other events itself. */
+export type SceneEdit =
+  | ItemsAdded
+  | ItemChanged
+  | { type: 'items.removed'; kind: ItemKind; ids: readonly string[] }
+  | { type: 'item.hidden'; kind: HideableKind; ids: readonly string[]; hidden: boolean }
+  | { type: 'door.toggled'; id: string; open: boolean }
+  | { type: 'light.toggled'; id: string; on: boolean }
+  | { type: 'scene.changed'; change: Partial<SceneSettings> }
+  | { type: 'exploration.reset'; value: 0 | 255 };
+
+export type SceneEvent =
+  | SceneEdit
+  | { type: 'token.moved'; id: string; path: readonly Point[] }
+  | { type: 'scene.layout'; map: MapImage | null; grid: Grid; cols: number; rows: number };
+
+export interface Seat {
+  readonly id: string;
+  readonly name: string;
+  readonly role: Role;
+  /** 0xRRGGBB */
+  readonly colour: number;
+  readonly muted: boolean;
+}
+
+export interface SceneInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly map: MapImage | null;
+}
+
+export interface InitiativeEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly value: number;
+  readonly token: string | null;
+  readonly hidden: boolean;
+}
+
+export interface Initiative {
+  readonly round: number;
+  readonly current: string | null;
+  /** Highest value first. */
+  readonly entries: readonly InitiativeEntry[];
+}
+
 export interface CampaignState {
+  readonly id: string;
+  readonly name: string;
   readonly activeScene: string;
+  /** Marked as "up next", so that clients can load its map in advance. */
+  readonly nextScene: string | null;
   readonly ruleSet: RuleSet;
   readonly playerMovement: boolean;
   /** Token ID to the seats that may move it. */
   readonly grants: ReadonlyMap<string, readonly string[]>;
+  readonly seats: ReadonlyMap<string, Seat>;
+  /** In the DM's order. */
+  readonly scenes: readonly SceneInfo[];
+  readonly initiative: Initiative;
 }
 
-export type Point = readonly [x: number, y: number];
-export type HideableKind = 'walls' | 'tokens' | 'objects';
+export type CampaignSettings = Pick<CampaignState, 'name' | 'ruleSet' | 'playerMovement' | 'nextScene'>;
 
-export type SceneEvent =
-  | { type: 'token.moved'; id: string; path: readonly Point[] }
-  | { type: 'item.hidden'; kind: HideableKind; ids: readonly string[]; hidden: boolean }
-  | { type: 'door.toggled'; id: string; open: boolean }
-  | { type: 'light.toggled'; id: string; on: boolean }
-  | { type: 'wall.added'; wall: Wall }
-  | { type: 'wall.removed'; id: string }
-  | { type: 'scene.ambient'; ambient: Level }
-  | { type: 'scene.ruleSet'; ruleSet: RuleSet | null };
+export type CampaignEvent =
+  | { type: 'campaign.changed'; change: Partial<CampaignSettings> }
+  | { type: 'seat.saved'; seat: Seat }
+  | { type: 'seat.removed'; id: string }
+  | { type: 'token.granted'; token: string; seats: readonly string[] }
+  /** The tokens are gone, and with them their grants and initiative entries. */
+  | { type: 'tokens.forgotten'; ids: readonly string[] }
+  | { type: 'scenes.listed'; scenes: readonly SceneInfo[] }
+  | { type: 'scene.activated'; id: string }
+  | { type: 'initiative.changed'; initiative: Initiative };

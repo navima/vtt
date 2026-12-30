@@ -1,64 +1,37 @@
 import {
-  TEST_SCENES, VisionEngine, applyEvent, canMoveToken, createTestScene, effectiveRuleSet, pathBlocked, perceivedToken,
-  type CampaignState, type Level, type Perceived, type Point, type Role, type RuleSet, type SceneEvent, type SceneState, type Vision,
+  NO_INITIATIVE, TEST_SCENES, VisionEngine, applyCampaignEvent, applyEvent, canMoveToken, createTestScene, effectiveRuleSet, pathBlocked, perceivedToken,
+  type CampaignSettings, type CampaignState, type Level, type Perceived, type Point, type Role, type RuleSet, type SceneEdit, type SceneEvent,
+  type SceneState, type Vision,
 } from '@vtt/shared';
 import { ExplorationClient } from './explorationClient';
 import type { Perf } from './perf';
 
-/**
- * Holds the state and stands in for the server, which does not exist yet: checks permission,
- * applies the event and notifies. Later, commands go out and events come in at apply().
- */
-export class Game {
+export interface GameChange {
+  /** What happened on the map and should be shown, such as a token gliding to its new place. */
+  events: readonly SceneEvent[];
+  /** Another scene is open now, or the same one anew. */
+  opened: boolean;
+}
+
+/** State of the open scene and what follows from it. Where changes come from is up to the subclasses. */
+export abstract class Game {
   role: Role = 'dm';
-  readonly seat = 'alice';
-  campaign: CampaignState;
+  seat = '';
+  campaign!: CampaignState;
   scene!: SceneState;
   vision!: Vision;
   readonly exploration: ExplorationClient;
-  perceived = new Map<string, Perceived>();
-  private scenes = new Map<string, SceneState>();
-  private engine: VisionEngine;
-  private listeners = new Set<(event?: SceneEvent) => void>();
+  readonly perceived = new Map<string, Perceived>();
+  private readonly engine: VisionEngine;
+  private readonly listeners = new Set<(change: GameChange) => void>();
 
-  constructor(private readonly perf: Perf, firstScene: string) {
+  constructor(protected readonly perf: Perf) {
     this.exploration = new ExplorationClient(perf);
     this.engine = new VisionEngine((ms) => perf.record('polygon', ms));
-    this.campaign = {
-      activeScene: firstScene,
-      ruleSet: 'dnd5e',
-      playerMovement: true,
-      grants: new Map([['t0', [this.seat]], ['t1', [this.seat]]]),
-    };
-    this.openScene(firstScene);
   }
 
-  onChange(listener: (event?: SceneEvent) => void) {
+  onChange(listener: (change: GameChange) => void) {
     this.listeners.add(listener);
-  }
-
-  openScene(id: string) {
-    let scene = this.scenes.get(id);
-    if (!scene) this.scenes.set(id, (scene = createTestScene(TEST_SCENES.find((s) => s.id === id)!)));
-    this.campaign = { ...this.campaign, activeScene: id };
-    this.scene = scene;
-    this.exploration.open(scene, this.rules);
-    this.perf.measure('scene load', () => this.refresh());
-    this.notify();
-  }
-
-  setRole(role: Role) {
-    this.role = role;
-    this.notify();
-  }
-
-  setCampaign(change: Partial<Pick<CampaignState, 'ruleSet' | 'playerMovement'>>) {
-    this.campaign = { ...this.campaign, ...change };
-    if (change.ruleSet) {
-      this.exploration.setRules(this.rules);
-      this.refresh();
-    }
-    this.notify();
   }
 
   get rules(): RuleSet {
@@ -73,21 +46,94 @@ export class Game {
   moveToken(id: string, path: readonly Point[]): boolean {
     if (!this.canMove(id)) return false;
     if (this.role !== 'dm' && pathBlocked(this.scene, path)) return false;
-    this.apply({ type: 'token.moved', id, path });
+    this.sendMove(id, path);
     return true;
   }
 
-  dmEvent(event: SceneEvent) {
-    if (this.role === 'dm') this.apply(event);
+  rotateToken(id: string, by: number) {
+    const token = this.scene.tokens.get(id);
+    if (token && this.canMove(id)) this.sendRotation(id, (token.rotation + by + 360) % 360);
+  }
+
+  /** Changes the open scene. DM only. */
+  abstract edit(...events: SceneEdit[]): void;
+  protected abstract sendMove(id: string, path: readonly Point[]): void;
+  protected abstract sendRotation(id: string, rotation: number): void;
+  /** Live messages for the other clients. */
+  sendDrag(_id: string, _at: Point | null) {}
+  sendStroke(_id: string, _points: readonly number[], _ended: boolean) {}
+
+  protected refresh() {
+    const { perf } = this;
+    this.vision = perf.measure('vision update', () => this.engine.update(this.scene, this.rules));
+    perf.measure('token visibility', () => {
+      this.perceived.clear();
+      for (const t of this.scene.tokens.values()) this.perceived.set(t.id, perceivedToken(this.vision, t));
+    });
+  }
+
+  protected notify(events: readonly SceneEvent[] = [], opened = false) {
+    for (const l of this.listeners) l({ events, opened });
+  }
+}
+
+/** Test scenes without a server, for benchmarks and rendering tests. */
+export class LocalGame extends Game {
+  private readonly scenes = new Map<string, SceneState>();
+
+  constructor(perf: Perf, firstScene: string) {
+    super(perf);
+    this.seat = 'alice';
+    this.campaign = {
+      id: 'sandbox', name: 'Sandbox', activeScene: firstScene, nextScene: null, ruleSet: 'dnd5e', playerMovement: true,
+      grants: new Map([['t0', [this.seat]], ['t1', [this.seat]]]), scenes: [], initiative: NO_INITIATIVE,
+      seats: new Map([[this.seat, { id: this.seat, name: 'Alice', role: 'player', colour: 0x6ee7b7, muted: false }]]),
+    };
+    this.openScene(firstScene);
+  }
+
+  openScene(id: string) {
+    let scene = this.scenes.get(id);
+    if (!scene) this.scenes.set(id, (scene = createTestScene(TEST_SCENES.find((s) => s.id === id)!)));
+    this.campaign = applyCampaignEvent(this.campaign, { type: 'scene.activated', id });
+    this.scene = scene;
+    this.exploration.open(scene, this.rules, true);
+    this.perf.measure('scene load', () => this.refresh());
+    this.notify([], true);
+  }
+
+  setRole(role: Role) {
+    this.role = role;
+    this.notify();
+  }
+
+  setCampaign(change: Partial<CampaignSettings>) {
+    this.campaign = applyCampaignEvent(this.campaign, { type: 'campaign.changed', change });
+    if (change.ruleSet) {
+      this.exploration.setRules(this.rules);
+      this.refresh();
+    }
+    this.notify();
   }
 
   setAmbient(ambient: Level) {
-    this.dmEvent({ type: 'scene.ambient', ambient });
+    this.edit({ type: 'scene.changed', change: { ambient } });
   }
 
   resetExploration(value: 0 | 255) {
-    if (this.role !== 'dm') return;
-    this.exploration.reset(value);
+    this.edit({ type: 'exploration.reset', value });
+  }
+
+  edit(...events: SceneEdit[]) {
+    if (this.role === 'dm') for (const e of events) this.apply(e);
+  }
+
+  protected sendMove(id: string, path: readonly Point[]) {
+    this.apply({ type: 'token.moved', id, path });
+  }
+
+  protected sendRotation(id: string, rotation: number) {
+    this.apply({ type: 'item.changed', kind: 'tokens', id, change: { rotation } });
   }
 
   apply(event: SceneEvent) {
@@ -97,19 +143,6 @@ export class Game {
       this.exploration.apply(event, this.rules);
       this.refresh();
     });
-    this.notify(event);
-  }
-
-  private refresh() {
-    const { perf } = this;
-    this.vision = perf.measure('vision update', () => this.engine.update(this.scene, this.rules));
-    perf.measure('token visibility', () => {
-      this.perceived.clear();
-      for (const t of this.scene.tokens.values()) this.perceived.set(t.id, perceivedToken(this.vision, t));
-    });
-  }
-
-  private notify(event?: SceneEvent) {
-    for (const l of this.listeners) l(event);
+    this.notify([event]);
   }
 }

@@ -1,0 +1,260 @@
+// One session with a DM, a player and a spectator in separate browsers, against the real server.
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { chromium } from 'playwright-core';
+import sharp from 'sharp';
+import { startServer } from '../../server/src/app.ts';
+import { Store } from '../../server/src/db.ts';
+
+const out = resolve('../../test-results');
+mkdirSync(out, { recursive: true });
+const data = mkdtempSync(join(tmpdir(), 'vtt-e2e-'));
+const maps = {};
+for (const [name, colour, w, h] of [['Forest', '#4c7a45', 2000, 1400], ['Crypt', '#75706a', 1500, 1500]]) {
+  const lines = Array.from({ length: Math.ceil(w / 100) }, (_, i) => `<rect x="${i * 100}" y="0" width="3" height="${h}" fill="#0003"/>`).join('');
+  maps[name] = join(data, `${name}.png`);
+  await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="${colour}"/>${lines}</svg>`)).png().toFile(maps[name]);
+}
+let store = new Store(join(data, 'db'));
+const campaign = store.createCampaign('E2E');
+const options = { client: resolve('dist'), host: '127.0.0.1' };
+let server = await startServer({ ...options, store, port: 0 });
+const { port } = server;
+const origin = `http://127.0.0.1:${port}`;
+const browser = await chromium.launch({ channel: 'msedge', args: ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist'] });
+
+let failed = 0;
+const check = (name, ok, detail = '') => {
+  if (!ok) failed++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${ok ? '' : typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
+};
+const errors = [];
+let page;
+async function open(name, link) {
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  const p = await context.newPage();
+  p.setDefaultTimeout(4000);
+  p.on('pageerror', (e) => errors.push(`${name}: ${e.stack}`));
+  p.on('console', (m) => m.type() === 'error' && !/WebSocket|ERR_CONNECTION/.test(m.text()) && errors.push(`${name}: ${m.text()}`));
+  p.on('dialog', (d) => d.accept());
+  await p.goto(link);
+  await p.waitForFunction(() => window.view);
+  return p;
+}
+const settle = (p) => p.waitForFunction(() => game.status === 'online' && !view.holdUntil && view.tiles.loaded && !game.exploration.busy && !view.scheduled);
+const shot = async (p, name) => { await settle(p).catch(() => {}); await p.screenshot({ path: `${out}/${name}.png` }); };
+const at = (p, x, y) => p.evaluate(([x, y]) => [(x - view.camera.x) * view.camera.scale, (y - view.camera.y) * view.camera.scale], [x, y]);
+const click = async (p, x, y, o) => p.mouse.click(...(await at(p, x, y)), o);
+const drag = async (p, from, to) => {
+  await p.mouse.move(...(await at(p, ...from)));
+  await p.mouse.down();
+  await p.mouse.move(...(await at(p, ...to)), { steps: 8 });
+  await p.mouse.up();
+};
+const button = (p, name) => p.getByRole('button', { name, exact: typeof name === 'string' });
+const until = async (name, p, test, arg) => check(name, await p.waitForFunction(test, arg, { timeout: 5000 }).then(() => true, () => false));
+
+try {
+  const dm = await open('dm', `${origin}/join#${store.createInvite(store.dmSeat(campaign))}`);
+  await shot(dm, 'e2e-1-dm-first-start');
+
+  // Invites
+  await button(dm, 'People').click();
+  await dm.getByLabel("New player's name").fill('Alice');
+  await button(dm, 'Invite player').click();
+  const invite = await dm.getByLabel('Invite link').inputValue();
+  await shot(dm, 'e2e-2-invite');
+  await button(dm, 'Close').click();
+  const player = await open('player', invite);
+  check('the secret does not stay in the address', !player.url().includes(invite.split('#')[1]));
+  await button(dm, 'New link for Spectators').click();
+  const watch = await dm.getByLabel('Invite link').inputValue();
+  await button(dm, 'Close').click();
+  const spectator = await open('spectator', watch);
+  check('players get no editing tools', (await player.getByRole('button', { name: 'Scenes' }).count()) === 0 && (await button(player, /^Walls/).count()) === 0);
+  check('everyone gets the view of their role', String(await Promise.all([dm, player, spectator].map((p) => p.evaluate(() => `${game.role} ${view.dmLayer.visible}`)))) === 'dm true,player false,spectator false');
+  check('spectators cannot draw', (await button(spectator, /^Draw/).count()) === 0 && (await button(player, /^Draw/).count()) === 1);
+
+  // Two scenes from images
+  await button(dm, 'Scenes').click();
+  for (const name of ['Forest', 'Crypt']) {
+    await button(dm, 'New from image…').click();
+    await dm.locator('input[type=file]').setInputFiles(maps[name]);
+    await dm.waitForFunction((n) => game.scene.name === n && !document.querySelector('dialog[open]'), name);
+  }
+  await settle(dm);
+  check('scenes get their size from the image', await dm.evaluate(() => game.scene.cols === 15 && game.scene.rows === 15));
+  check('players do not follow the DM to an inactive scene', await player.evaluate(() => game.scene.name === 'Demo dungeon'));
+  const tileShown = await dm.evaluate(() => view.tiles.container.children.length > 0);
+  check('uploaded tiles are shown', tileShown);
+
+  // Prepare the crypt: a room with a secret door, darkness, a light, a token and a hidden chest
+  await dm.getByLabel('Ambient light').selectOption('0');
+  await dm.keyboard.press('Escape');
+  await dm.evaluate(() => { document.activeElement.blur(); view.centreOn(7.5, 7.5, 50); });
+  await settle(dm);
+  await dm.keyboard.press('w');
+  for (const [x, y] of [[4, 4], [11, 4], [11, 11], [4, 11], [4, 8]]) await click(dm, x, y);
+  await dm.keyboard.press('Escape');
+  await button(dm, 'Door').click();
+  await click(dm, 4, 8); await click(dm, 4, 6);
+  await dm.keyboard.press('Escape');
+  await button(dm, 'Wall').click();
+  await click(dm, 4, 6); await click(dm, 4, 4);
+  await dm.keyboard.press('Escape');
+  await dm.keyboard.press('Escape');
+  await dm.waitForFunction(() => game.scene.walls.size === 6).catch(() => {});
+  check('walls are drawn corner to corner', await dm.evaluate(() => game.scene.walls.size === 6 && [...game.scene.walls.values()].filter((w) => w.kind === 'door').length === 1),
+    await dm.evaluate(() => [...game.scene.walls.values()]));
+  await dm.keyboard.press('t');
+  await click(dm, 7.5, 7.5);
+  await dm.getByLabel('Name', { exact: true }).first().fill('Mira');
+  await dm.getByLabel('Name', { exact: true }).first().press('Enter');
+  await dm.getByLabel('Party member: players see what it sees').check();
+  await dm.getByLabel('Alice').check();
+  await dm.getByLabel('Carries a light').check();
+  await dm.evaluate(() => document.activeElement.blur());
+  await dm.keyboard.press('Escape');
+  await dm.keyboard.press('o');
+  await click(dm, 9.5, 7.5);
+  await dm.keyboard.press('Escape');
+  await dm.keyboard.down('Shift');
+  await click(dm, 4, 7);
+  await dm.keyboard.up('Shift');
+  await dm.keyboard.press('h');
+  await dm.keyboard.press('Escape');
+  await dm.waitForFunction(() => [...game.scene.walls.values()].some((w) => w.hidden)).catch(() => {});
+  check('a door can be made secret without opening it', await dm.evaluate(() => { const d = [...game.scene.walls.values()].find((w) => w.kind === 'door'); return d.hidden && !d.open; }));
+  await shot(dm, 'e2e-3-dm-prepared');
+
+  // Switch everyone over
+  const row = dm.locator('li', { has: button(dm, 'Crypt') });
+  await row.getByLabel('Up next: load it in advance').check();
+  await row.getByRole('button', { name: 'Activate' }).click();
+  await dm.getByRole('dialog').getByRole('button', { name: 'Activate' }).click();
+  for (const [name, p] of [['player', player], ['spectator', spectator]]) await until(`the ${name} follows to the new scene`, p, () => game.scene.name === 'Crypt');
+  await settle(dm);
+  if (await dm.evaluate(() => game.scene.name !== 'Crypt')) check('the DM is on the new scene', false);
+  await settle(player);
+  await player.evaluate(() => view.centreOn(7.5, 7.5, 50));
+  await dm.evaluate(() => view.centreOn(7.5, 7.5, 50));
+  await spectator.evaluate(() => view.centreOn(7.5, 7.5, 50));
+  await shot(player, 'e2e-4-player-crypt');
+
+  // The hidden chest leaves no trace until it is revealed
+  const chestShown = () => [...view.objectSprites.values()].some((s) => s.visible);
+  check('the player sees no hidden object', !(await player.evaluate(chestShown)));
+  await player.mouse.move(...(await at(player, 9.5, 7.5)));
+  await player.waitForTimeout(80);
+  check('nor its name', (await player.locator('.tip').count()) === 0);
+  await click(dm, 9.5, 7.5);
+  await dm.keyboard.press('h');
+  await until('revealing shows it to the player', player, chestShown);
+  await until('and to the spectator', spectator, chestShown);
+  await dm.keyboard.press('Escape');
+
+  // Moving
+  const mira = (p) => p.evaluate(() => { const t = [...game.scene.tokens.values()].find((t) => t.name === 'Mira'); return [t.x, t.y]; });
+  await drag(player, [7.5, 7.5], [6.5, 9.5]);
+  await until('a player move reaches the DM', dm, () => [...game.scene.tokens.values()].some((t) => t.name === 'Mira' && t.x === 6.5 && t.y === 9.5));
+  await drag(player, [6.5, 9.5], [2.5, 9.5]);
+  await player.waitForTimeout(200);
+  check('walls stop the player', String(await mira(player)) === '6.5,9.5', await mira(player));
+  await player.mouse.move(...(await at(player, 6.5, 9.5)));
+  await player.mouse.down();
+  await player.mouse.move(...(await at(player, 8.5, 9.5)), { steps: 5 });
+  await player.screenshot({ path: `${out}/e2e-8-drag.png` });
+  await until('others see a drag while it happens', spectator, () => view.previews.size === 1);
+  await dm.keyboard.press('m');
+  await until('locking movement ends the drag', player, () => view.drag === null && document.body.textContent.includes('Movement locked'));
+  await player.mouse.up();
+  await until('and takes the preview back', spectator, () => view.previews.size === 0);
+  check('the token is where it was', String(await mira(dm)) === '6.5,9.5');
+  await dm.keyboard.press('m');
+  await player.waitForFunction(() => game.campaign.playerMovement);
+
+  // Encounter
+  await button(dm, 'Initiative').click();
+  await click(dm, 6.5, 9.5);
+  await button(dm, 'Add selected tokens (1)').click();
+  await dm.getByLabel('Initiative of Mira').fill('15');
+  await dm.getByLabel('Initiative of Mira').press('Enter');
+  await dm.locator('form').getByLabel('Name').fill('Lurker');
+  await dm.locator('form').getByLabel('Initiative', { exact: true }).fill('12');
+  await button(dm, 'Add').click();
+  const lurker = dm.locator('li', { hasText: 'Lurker' });
+  await lurker.getByRole('button', { name: 'Hide' }).click();
+  await button(dm, 'Start').click();
+  await until('the player sees whose turn it is', player, () => document.querySelector('[aria-current=true]')?.textContent.includes('Mira'));
+  check('but not the hidden entry', !(await player.evaluate(() => document.body.textContent.includes('Lurker'))));
+  await shot(player, 'e2e-5-player-turn');
+  await button(dm, 'Next turn').click();
+  await until('a hidden turn is shown as the DM\'s', player, () => document.body.textContent.includes("DM's turn"));
+  await button(dm, 'Next turn').click();
+  await until('the round is counted', player, () => document.body.textContent.includes('Round 2'));
+
+  // Drawing
+  await player.keyboard.press('d');
+  await drag(player, [6, 6], [9, 6]);
+  await until('drawings appear for the others', spectator, () => view.strokes.size === 1 && [...view.strokes.values()][0].points.at(-2) > 8.9);
+  await shot(dm, 'e2e-6-dm-encounter');
+  await player.keyboard.press('v');
+
+  // DM preview of the player view
+  await dm.keyboard.press('Escape');
+  await button(dm, 'Player view').click();
+  await until('the DM can preview the player view', dm, () => game.role === 'player' && !view.dmLayer.visible);
+  check('without editing tools', (await button(dm, /^Walls/).count()) === 0);
+  await button(dm, 'Player view').click();
+
+  // Context menu
+  await click(dm, 4, 7, { button: 'right' });
+  await dm.getByRole('menuitem', { name: 'Open door' }).click();
+  await until('the context menu opens a door for everyone', player, () => [...game.scene.walls.values()].some((w) => w.open));
+  await click(dm, 9.5, 7.5, { button: 'right' });
+  await dm.getByRole('menuitem', { name: 'Duplicate' }).click();
+  await until('and duplicates an object', player, () => game.scene.objects.size === 2);
+
+  // Switching during a drag
+  await player.mouse.move(...(await at(player, 6.5, 9.5)));
+  await player.mouse.down();
+  await player.mouse.move(...(await at(player, 8.5, 9.5)), { steps: 5 });
+  await button(dm, 'Scenes').click();
+  await dm.locator('li', { has: button(dm, 'Forest') }).getByRole('button', { name: 'Activate' }).click();
+  check('granted tokens are preselected', await dm.getByRole('dialog').getByLabel('Mira').isChecked());
+  await dm.getByRole('dialog').getByRole('button', { name: 'Activate' }).click();
+  await until('switching during a drag works', player, () => game.scene.name === 'Forest' && !view.drag);
+  await player.mouse.up();
+  await until('and the party came along', player, () => [...game.scene.tokens.values()].map((t) => t.name).join() === 'Mira');
+  await until('daylight is explored at once', player, () => !game.exploration.busy && game.exploration.isExplored(18, 12));
+  await shot(player, 'e2e-7-player-forest');
+
+  // Server restart
+  await server.close();
+  await until('losing the connection is shown', player, () => document.body.textContent.includes('Connection lost'));
+  store = new Store(join(data, 'db'));
+  server = await startServer({ ...options, store, port });
+  for (const [name, p] of [['DM', dm], ['player', player], ['spectator', spectator]]) {
+    check(`the ${name} reconnects by itself`, await p.waitForFunction(() => game.status === 'online', null, { timeout: 15_000 }).then(() => true, () => false));
+  }
+  await player.evaluate(() => { const t = [...game.scene.tokens.values()][0]; game.moveToken(t.id, [[t.x, t.y], [t.x + 1, t.y]]); });
+  await until('and play goes on', dm, () => { const t = [...game.scene.tokens.values()][0]; return t && t.x !== Math.floor(t.x) && !game.pending.size; });
+  const same = await Promise.all([dm, player, spectator].map((p) => p.evaluate(() => JSON.stringify([[...game.scene.tokens.values()], [...game.scene.walls.values()], game.scene.name]))));
+  await player.waitForTimeout(200);
+  check('everyone has the same state', new Set(await Promise.all([dm, player, spectator].map((p) => p.evaluate(() => JSON.stringify([[...game.scene.tokens.values()], game.scene.name]))))).size === 1, same);
+
+  // Losing access
+  await button(dm, 'People').click();
+  await button(dm, 'Remove Alice').click();
+  await until('a removed player is signed out', player, () => document.body.textContent.includes('not signed in'));
+  check('no browser errors', errors.length === 0, [...new Set(errors)].join('\n'));
+} catch (e) {
+  failed++;
+  console.log('FAIL', e.message, '\n', [...new Set(errors)].join('\n'));
+} finally {
+  await browser.close();
+  await server.close();
+  rmSync(data, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);

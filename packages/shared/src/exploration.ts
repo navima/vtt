@@ -1,6 +1,6 @@
-import type { ActiveLight, Viewer, Vision } from './engine';
-import type { Point } from './types';
-import { computeVisibility, type VisibilityPolygon } from './visibility';
+import type { ActiveLight, Viewer, Vision } from './engine.ts';
+import type { Point } from './types.ts';
+import { computeVisibility, type VisibilityPolygon } from './visibility.ts';
 
 const SAMPLES_PER_CELL = 8;
 const MAX_SAMPLES = 2048;
@@ -38,6 +38,12 @@ export class Exploration {
 
   get pending() {
     return this.queue.length;
+  }
+
+  /** Takes over a stored record of the same size. */
+  restore(data: Uint8Array) {
+    this.data.set(data.subarray(0, this.data.length));
+    this.version++;
   }
 
   reset(value: 0 | 255) {

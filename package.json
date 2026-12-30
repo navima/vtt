@@ -6,17 +6,26 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "npm run dev -w @vtt/client",
+    "start": "npm start -s -w @vtt/server --",
+    "dev": "node scripts/dev.mjs",
     "build": "npm run build -w @vtt/client",
     "test": "node scripts/test.mjs",
     "check": "tsc --noEmit --runExternalCode -p .",
     "smoke": "npm run smoke -w @vtt/client",
+    "e2e": "npm run e2e -w @vtt/client",
+    "load": "npm run load -w @vtt/server --",
     "bench": "npm run bench -w @vtt/client --"
   },
   "devDependencies": {
     "@sveltejs/ts-content-mapper": "^0.2.2",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^24.19.5",
+    "@types/ws": "^8.18.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

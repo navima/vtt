@@ -1,9 +1,9 @@
-import { RULES, baseSense, blocksSight, type SenseTable } from './rules';
-import type { Level, RuleSet, SceneState, Token, Wall } from './types';
+import { RULES, baseSense, blocksSight, type SenseTable } from './rules.ts';
+import type { Level, RuleSet, SceneState, Token, Wall } from './types.ts';
 import {
   buildSegments, computeVisibility, polygonContains, polygonTouches, updateBlocking,
   type SegmentSet, type VisibilityPolygon,
-} from './visibility';
+} from './visibility.ts';
 
 export interface Viewer {
   readonly id: string;
@@ -47,7 +47,11 @@ export class VisionEngine {
   private cache = new Map<string, VisibilityPolygon>();
   current!: Vision;
 
-  constructor(private readonly onPolygon?: (ms: number) => void) {}
+  private readonly onPolygon?: (ms: number) => void;
+
+  constructor(onPolygon?: (ms: number) => void) {
+    this.onPolygon = onPolygon;
+  }
 
   update(scene: SceneState, rules: RuleSet): Vision {
     const prev = this.scene;

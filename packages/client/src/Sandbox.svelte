@@ -1,15 +1,15 @@
 <script lang="ts">
   import { TEST_SCENES, type Level, type Role, type RuleSet } from '@vtt/shared';
-  import { WebGLRenderer } from 'pixi.js';
   import { onMount } from 'svelte';
   import { runBenchmark, type BenchReport } from './bench';
-  import { Game } from './game';
+  import { LocalGame } from './game';
   import { Perf, type Summary } from './perf';
-  import { MapView, type Tool } from './view';
+  import { createView } from './setup';
+  import type { MapView, Tool } from './view';
 
   const params = new URLSearchParams(location.search);
   const perf = new Perf();
-  const game = new Game(perf, TEST_SCENES[0]!.id);
+  const game = new LocalGame(perf, TEST_SCENES[0]!.id);
   let host: HTMLDivElement;
   let view: MapView | undefined;
   let gpu = $state('');
@@ -45,7 +45,7 @@
 
   function openScene(id: string) {
     game.openScene(id);
-    change((v) => { v.selection.clear(); v.fitScene(); });
+    change((v) => v.fitScene());
   }
 
   async function bench() {
@@ -76,24 +76,12 @@
   });
 
   onMount(() => {
-    let observer: ResizeObserver | undefined;
+    let dispose = () => {};
     (async () => {
-      const renderer = new WebGLRenderer();
-      await renderer.init({
-        antialias: false, resolution: 1, backgroundColor: 0x0c0c0e,
-        powerPreference: 'high-performance',
-      });
-      const gl = renderer.gl;
-      const info = gl.getExtension('WEBGL_debug_renderer_info');
-      gpu = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
-      host.append(renderer.canvas);
-      view = new MapView(renderer, game, perf);
+      const made = await createView(host, game, perf);
+      ({ view, gpu, dispose } = made);
       view.onUiChange = refresh;
       view.onNotice = showNotice;
-      const resize = () => view!.resize(Math.max(1, Math.round(host.clientWidth * devicePixelRatio)), Math.max(1, Math.round(host.clientHeight * devicePixelRatio)));
-      observer = new ResizeObserver(resize);
-      observer.observe(host);
-      resize();
       view.fitScene();
       const motion = params.get('motion');
       if (motion === 'full' || motion === 'reduced') view.motionQuality = motion;
@@ -101,7 +89,7 @@
       if (params.has('bench')) bench();
     })();
     const timer = setInterval(() => { if (!benchPhase) stats = perf.report(); }, 500);
-    return () => { clearInterval(timer); observer?.disconnect(); };
+    return () => { clearInterval(timer); dispose(); };
   });
 
   function key(e: KeyboardEvent) {
@@ -110,9 +98,9 @@
     if (k === 'h') view?.toggleHidden();
     else if (k === 'm' && game.role === 'dm') game.setCampaign({ playerMovement: !game.campaign.playerMovement });
     else if (k === 'f') change((v) => v.fitScene());
-    else if (k === 'v') change((v) => (v.tool = 'select'));
-    else if (k === 'd') change((v) => (v.tool = 'draw'));
-    else if (k === 'w') change((v) => (v.tool = 'wall'));
+    else if (k === 'v') change((v) => v.setTool('select'));
+    else if (k === 'd') change((v) => v.setTool('draw'));
+    else if (k === 'w') change((v) => v.setTool('wall'));
   }
 
   const roles: Role[] = ['dm', 'player', 'spectator'];
@@ -140,7 +128,7 @@
     </div>
     <div class="row" role="group" aria-label="Tool">
       {#each tools as [t, label]}
-        <button aria-pressed={ui.tool === t} disabled={(t === 'wall' && !dm) || (t === 'draw' && ui.role === 'spectator')} onclick={() => change((v) => (v.tool = t))}>{label}</button>
+        <button aria-pressed={ui.tool === t} disabled={(t === 'wall' && !dm) || (t === 'draw' && ui.role === 'spectator')} onclick={() => change((v) => v.setTool(t))}>{label}</button>
       {/each}
     </div>
     {#if dm}

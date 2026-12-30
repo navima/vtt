@@ -1,0 +1,259 @@
+<script lang="ts">
+  import { newId, type Point, type Wall } from '@vtt/shared';
+  import { onMount } from 'svelte';
+  import Initiative from './Initiative.svelte';
+  import Inspector from './Inspector.svelte';
+  import { OnlineGame } from './online';
+  import People from './People.svelte';
+  import { Perf } from './perf';
+  import Scenes from './Scenes.svelte';
+  import { createView } from './setup';
+  import './ui.css';
+  import type { Hit, MapView, Placeable, Tool } from './view';
+
+  const perf = new Perf();
+  const game = new OnlineGame(perf, location.pathname.split('/')[2] ?? '');
+  let host: HTMLDivElement;
+  let view = $state.raw<MapView>();
+  let failure = $state('');
+  let notice = $state('');
+  let tab = $state<'initiative' | 'scenes' | 'people'>('initiative');
+  let menu = $state.raw<{ x: number; y: number; hit: Hit | null } | null>(null);
+  let tip = $state.raw<{ name: string; x: number; y: number } | null>(null);
+  let collapsed = $state(false);
+  let tick = $state(0);
+  let s = $state.raw(read());
+
+  /** What the panels show. Taken anew after changes, so that the canvas never waits for them. */
+  function read() {
+    return {
+      ready: game.ready, status: game.status, role: game.role, seatRole: game.seatRole, campaign: game.campaign, scene: game.scene,
+      presence: game.presence, tool: view?.tool ?? 'select', wallKind: view?.wallKind ?? 'wall', fog: view?.dmFog ?? true,
+      selection: view ? [...view.selection] : [],
+    };
+  }
+  const refresh = () => (s = read());
+  const dm = $derived(s.role === 'dm');
+
+  let noticeTimer = 0;
+  function showNotice(text: string) {
+    notice = text;
+    clearTimeout(noticeTimer);
+    noticeTimer = window.setTimeout(() => (notice = ''), 2500);
+  }
+
+  game.onStatus = () => {
+    refresh();
+    if (game.ready && !starting) start();
+  };
+  game.onNotice = showNotice;
+
+  let starting = false;
+  let dispose = () => {};
+  async function start() {
+    starting = true;
+    try {
+      const made = await createView(host, game, perf);
+      dispose = made.dispose;
+      view = made.view;
+    } catch (e) {
+      console.error(e);
+      failure = 'The map cannot be shown. This needs a browser with WebGL 2 and graphics acceleration turned on.';
+      return;
+    }
+    const v = view;
+    v.onUiChange = refresh;
+    v.onNotice = showNotice;
+    v.onPlace = place;
+    v.onMenu = (x, y, hit) => (menu = { x, y, hit });
+    v.onHover = (name, x, y) => (tip = name ? { name, x, y } : null);
+    game.onDrag = (id, at) => v.preview(id, at);
+    game.onStroke = (id, points, colour, ended) => v.annotate(id, points, colour, ended);
+    game.onStrokesCleared = () => v.clearAnnotations();
+    const update = game.exploration.onUpdate;
+    game.exploration.onUpdate = () => { update(); tick++; };
+    v.showParty();
+    refresh();
+    Object.assign(window, { game, view: v });
+  }
+  onMount(() => () => dispose());
+
+  function change(run: (v: MapView) => void) {
+    if (!view) return;
+    run(view);
+    view.invalidate();
+    refresh();
+  }
+  const setTool = (tool: Tool) => change((v) => v.setTool(tool));
+
+  function place(what: Placeable, [x, y]: Point) {
+    const id = newId();
+    if (what === 'arrival') game.edit({ type: 'scene.changed', change: { arrival: [x, y] } });
+    else if (what === 'light') game.edit({ type: 'items.added', kind: 'lights', items: [{ id, x, y, carrier: null, bright: 4, low: 8, on: true }] });
+    else if (what === 'object') game.edit({ type: 'items.added', kind: 'objects', items: [{ id, name: 'Object', x, y, size: 1, rotation: 0, image: null, note: '', hidden: true }] });
+    else {
+      game.edit({ type: 'items.added', kind: 'tokens', items: [{
+        id, name: `Creature ${game.scene.tokens.size + 1}`, x, y, size: 1, rotation: 0, image: null, viewer: false, sight: null, darkvision: 0, lowLight: false, hidden: false,
+      }] });
+    }
+    change((v) => { v.setTool('select'); if (what !== 'arrival') v.select(id, false); });
+  }
+
+  /** Copies tokens and objects with their lights to the next cell. */
+  function duplicate(ids: readonly string[]) {
+    const { scene } = game;
+    const copies: string[] = [];
+    const next = <T extends { x: number; y: number; size: number }>(i: T) => ({ ...i, x: i.x + i.size <= scene.cols - i.size / 2 ? i.x + i.size : i.x - i.size });
+    for (const id of ids) {
+      const token = scene.tokens.get(id), object = scene.objects.get(id);
+      const copy = newId();
+      if (token) {
+        // "Goblin 2" is followed by the next free number.
+        const base = token.name.replace(/\s*\d+$/, '');
+        const numbers = [...scene.tokens.values()].flatMap((t) => (t.name.startsWith(base) ? Number(/\s(\d+)$/.exec(t.name)?.[1] ?? 1) : []));
+        game.edit({ type: 'items.added', kind: 'tokens', items: [{ ...next(token), id: copy, name: base ? `${base} ${Math.max(...numbers) + 1}`.slice(0, 80) : '' }] });
+      } else if (object) game.edit({ type: 'items.added', kind: 'objects', items: [{ ...next(object), id: copy }] });
+      else continue;
+      copies.push(copy);
+      const lights = [...scene.lights.values()].filter((l) => l.carrier === id).map((l) => ({ ...l, id: newId(), carrier: copy }));
+      if (lights.length) game.edit({ type: 'items.added', kind: 'lights', items: lights });
+    }
+    change((v) => copies.forEach((id, i) => v.select(id, i > 0)));
+  }
+
+  const toggleMovement = () => game.send({ type: 'campaign.change', change: { playerMovement: !game.campaign.playerMovement } });
+
+  function key(e: KeyboardEvent) {
+    if (!view || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target instanceof HTMLElement && e.target.closest('input:not([type=checkbox]), select, textarea, dialog')) return;
+    const k = e.key.toLowerCase();
+    if (k === 'escape') {
+      if (menu) menu = null;
+      else view.cancel();
+      return;
+    }
+    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(dm ? { w: 'wall', t: 'token', o: 'object', l: 'light' } : {}) };
+    const tool = tools[k];
+    if (tool && (tool !== 'draw' || s.role !== 'spectator')) return setTool(tool);
+    if (k === 'f') return change((v) => v.fitScene());
+    if (k === 'q' || k === 'e') return view.rotateSelection(k === 'q' ? -45 : 45);
+    if (game.seatRole === 'dm' && k === 'm') return toggleMovement();
+    if (!dm) return;
+    if (k === 'h') view.toggleHidden();
+    else if (k === 'n') game.send({ type: 'initiative.advance', by: 1 });
+    else if (k === 'delete') view.deleteSelection();
+  }
+
+  const TOOLS: [Tool, string, string, string][] = [
+    ['select', 'V', 'Move', 'Move and select. Shift-drag selects an area.'], ['draw', 'D', 'Draw', 'Draw. Drawings fade after 5 seconds.'],
+    ['measure', 'R', 'Measure', 'Measure a distance'], ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
+    ['token', 'T', 'Token', 'Place a token'], ['object', 'O', 'Object', 'Place an object. It starts hidden.'], ['light', 'L', 'Light', 'Place a light'],
+  ];
+  const tools = $derived(TOOLS.filter(([t]) => dm || t === 'select' || t === 'measure' || (t === 'draw' && s.role === 'player')));
+  const WALLS: [Wall['kind'], string][] = [['wall', 'Wall'], ['door', 'Door'], ['window', 'Window']];
+  const door = $derived(menu?.hit?.kind === 'walls' ? s.scene.walls.get(menu.hit.id) : undefined);
+  const lamp = $derived(menu?.hit?.kind === 'lights' ? s.scene.lights.get(menu.hit.id) : undefined);
+  const menuTokens = $derived(menu ? s.selection.flatMap((id) => s.scene.tokens.get(id) ?? []) : []);
+  const locked = $derived(s.ready && s.role !== 'dm' && !s.campaign.playerMovement);
+  const act = (run: () => void) => () => { run(); menu = null; };
+</script>
+
+<svelte:window onkeydown={key} onpointerdown={(e) => { if (menu && !(e.target as Element).closest('.menu')) menu = null; }} />
+<svelte:head><title>{s.campaign ? `${s.campaign.name} – VTT` : 'VTT'}</title></svelte:head>
+
+<main>
+  <div class="map" bind:this={host}></div>
+
+  {#if s.ready && view}
+    <nav class="panel tools" aria-label="Tools">
+      {#each tools as [tool, k, label, title]}
+        <button aria-pressed={s.tool === tool} title="{title} ({k})" onclick={() => setTool(tool)}>{label}<kbd>{k}</kbd></button>
+      {/each}
+      {#if s.tool === 'wall'}
+        <hr />
+        {#each WALLS as [kind, label]}<button aria-pressed={s.wallKind === kind} onclick={() => change((v) => (v.wallKind = kind))}>{label}</button>{/each}
+      {/if}
+      <hr />
+      <button title="Show the whole map (F)" onclick={() => change((v) => v.fitScene())}>Fit<kbd>F</kbd></button>
+    </nav>
+
+    {#if s.seatRole === 'dm'}
+      <div class="panel bar">
+        <button class={{ locked: !s.campaign.playerMovement }} aria-pressed={s.campaign.playerMovement} title="Whether players can move their tokens (M)" onclick={toggleMovement}>Player movement: {s.campaign.playerMovement ? 'on' : 'off'}</button>
+        <button aria-pressed={s.role !== 'dm'} onclick={() => change(() => game.preview(s.role === 'dm'))}>Player view</button>
+        {#if dm}<label class="check"><input type="checkbox" checked={s.fog} onchange={(e) => change((v) => (v.dmFog = e.currentTarget.checked))} /> Fog</label>{/if}
+        {#if s.scene.id !== s.campaign.activeScene}<span class="badge">Editing "{s.scene.name}", players are elsewhere</span>{/if}
+      </div>
+    {/if}
+
+    <aside>
+      <button class="fold" aria-expanded={!collapsed} onclick={() => (collapsed = !collapsed)}>{collapsed ? 'Show panel' : 'Hide panel'}</button>
+      {#if !collapsed}
+        {#if dm && s.selection.length}
+          <section class="panel" aria-label="Selection"><Inspector {game} {view} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} {tick} /></section>
+        {/if}
+        <section class="panel">
+          {#if dm}
+            <div class="row tabs" role="group" aria-label="Panel">
+              {#each [['initiative', 'Initiative'], ['scenes', 'Scenes'], ['people', 'People']] as const as [t, label]}<button class="grow" aria-pressed={tab === t} onclick={() => (tab = t)}>{label}</button>{/each}
+            </div>
+          {/if}
+          {#if !dm || tab === 'initiative'}<Initiative {game} campaign={s.campaign} scene={s.scene} selection={s.selection} {dm} />
+          {:else if tab === 'scenes'}<Scenes {game} campaign={s.campaign} scene={s.scene} placing={s.tool === 'arrival'} onplacearrival={() => setTool('arrival')} />
+          {:else}<People {game} campaign={s.campaign} presence={s.presence} />{/if}
+        </section>
+      {/if}
+    </aside>
+  {/if}
+
+  {#if menu && dm}
+    <div class="panel menu" role="menu" style:left="{Math.min(menu.x, innerWidth - 200)}px" style:top="{Math.min(menu.y, innerHeight - 190)}px">
+      {#if menu.hit}
+        {#if door?.kind === 'door'}<button role="menuitem" onclick={act(() => game.edit({ type: 'door.toggled', id: door.id, open: !door.open }))}>{door.open ? 'Close' : 'Open'} door</button>{/if}
+        {#if lamp}<button role="menuitem" onclick={act(() => game.edit({ type: 'light.toggled', id: lamp.id, on: !lamp.on }))}>Switch {lamp.on ? 'off' : 'on'}</button>{/if}
+        {#if menu.hit.kind === 'tokens' || menu.hit.kind === 'objects' || door?.kind === 'door'}<button role="menuitem" onclick={act(() => view!.toggleHidden())}>Hide or reveal</button>{/if}
+        {#if menu.hit.kind === 'tokens' || menu.hit.kind === 'objects'}<button role="menuitem" onclick={act(() => duplicate(s.selection))}>Duplicate</button>{/if}
+        {#if menuTokens.length}<button role="menuitem" onclick={act(() => game.send({ type: 'initiative.save', entries: menuTokens.filter((t) => !s.campaign.initiative.entries.some((e) => e.token === t.id)).map((t) => ({ id: newId(), name: t.name || 'Unnamed', value: 0, token: t.id, hidden: t.hidden })) }))}>Add to initiative</button>{/if}
+        <button role="menuitem" class="danger" onclick={act(() => view!.deleteSelection())}>Delete</button>
+      {:else}
+        {#each [['token', 'Token'], ['object', 'Object'], ['light', 'Light']] as const as [t, label]}<button role="menuitem" onclick={act(() => setTool(t))}>Place {label.toLowerCase()}</button>{/each}
+      {/if}
+    </div>
+  {/if}
+
+  {#if tip}<div class="tip" style:left="{tip.x + 14}px" style:top="{tip.y + 16}px">{tip.name}</div>{/if}
+  <div class="notices" role="status">
+    {#if notice && !(locked && notice === 'Movement locked')}<div>{notice}</div>{/if}
+    {#if s.status === 'offline'}<div>Connection lost, reconnecting…</div>{/if}
+    {#if locked}<div>Movement locked</div>{/if}
+  </div>
+  {#if failure || s.status === 'signed out' || !s.ready}
+    <div class="cover">
+      {#if failure}<p role="alert">{failure}</p>
+      {:else if s.status === 'signed out'}<p role="alert">You are not signed in to this campaign. Open your invite link, or ask the DM for a new one.</p>
+      {:else}<p>Connecting…</p>{/if}
+    </div>
+  {/if}
+</main>
+
+<style>
+  main { position: fixed; inset: 0; overflow: hidden; }
+  .map { position: absolute; inset: 0; }
+  .map :global(canvas) { display: block; width: 100%; height: 100%; touch-action: none; }
+  .tools { position: absolute; top: 12px; left: 12px; gap: 4px; padding: 6px; }
+  .tools button { display: flex; justify-content: space-between; gap: 10px; }
+  kbd { font: inherit; color: var(--muted); }
+  .bar { position: absolute; top: 12px; left: 50%; translate: -50% 0; display: flex; align-items: center; padding: 6px; }
+  .bar .locked { background: #6b2f2f; border-color: #c96a6a; }
+  aside { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 290px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  aside > * { pointer-events: auto; }
+  aside section { overflow: auto; flex: 0 1 auto; min-height: 120px; }
+  .fold { align-self: flex-end; flex: none; background: var(--panel); border-color: var(--line); }
+  .menu { position: absolute; width: 180px; padding: 5px; gap: 2px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.5); }
+  .menu button { background: none; border-color: transparent; text-align: left; }
+  .menu button:hover { background: #383842; }
+  .tip { position: absolute; padding: 3px 8px; border-radius: 5px; background: #18181c; border: 1px solid #4a4a54; pointer-events: none; }
+  .notices { position: absolute; bottom: 20px; left: 50%; translate: -50% 0; display: grid; gap: 6px; justify-items: center; pointer-events: none; }
+  .notices div { padding: 7px 14px; border-radius: 6px; background: #2b2b32; border: 1px solid #5a5a66; }
+  .cover { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(12 12 14 / 0.85); font-size: 16px; padding: 20px; text-align: center; }
+</style>

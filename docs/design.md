@@ -1,6 +1,6 @@
 # Virtual Tabletop: Design Document
 
-Status: agreed, version 1.2, 2026-12-30. Milestone 1 is built; section 3 has its first measurements.
+Status: agreed, version 1.3, 2026-12-31. All milestones are built. Section 3 has the measurements and lists what is still to be measured.
 
 ## 1. Summary
 
@@ -131,7 +131,18 @@ Door frames did not become slower: a door is part of the map picture, so the one
 
 These results used a simulated 10,000 px map image and 16 token images of 128 px. Later runs use a 4096 px map image and 64 token images of 256 px, which is closer to real use, so compare them with care.
 
-Also not yet measured: other browsers, image files loaded over a network, and everything that involves the network.
+### Server measurements
+
+`npm run load` on the development desktop (Ryzen 7 7700), 2026-12-31: 5 sessions of 1 DM, 8 players and 10 spectators on the demo scene. All 40 players dragged and drew at 20 Hz without pause, and each DM moved a token twice a second. Clients and server shared the machine, so there was no network delay.
+
+| Metric | p95 |
+|---|---|
+| Committed DM action visible on other clients | 23 ms |
+| Live drag movement visible on other clients | 18 ms |
+
+The server used 35% of one CPU core and 132 MB of memory. The budgets of 100 ms and 200 ms assume a 50 ms round trip, which leaves room for these figures.
+
+Not yet measured: the finished client on the reference laptop, other browsers, joining and scene switching over a 20 Mbps connection, and latency over a real network.
 
 ## 4. Architecture
 
@@ -156,7 +167,7 @@ flowchart LR
 | Layer | Choice | Reason |
 |---|---|---|
 | Language | TypeScript throughout | Vision geometry, state changes and message types are written once |
-| Server | Node.js LTS, Fastify, `ws` | Mature, small, sufficient for the scale |
+| Server | Node.js LTS, Fastify, `ws` | Mature, small, sufficient for the scale. Node runs the TypeScript sources directly, without a build step |
 | Storage | SQLite via `better-sqlite3`, plus files on disk | Nothing separate to run; backup is a directory copy |
 | Image processing | `sharp` | Map tiling and re-encoding |
 | Rendering | PixiJS | Batched GPU sprites with custom shaders and render targets for fog |
@@ -187,8 +198,8 @@ Each client has one WebSocket. JSON is used for all messages; payloads at this s
 
 | Class | Examples | Ordered and stored | May be dropped |
 |---|---|---|---|
-| Command (client to server) | `token.move`, `door.toggle`, `object.reveal`, `scene.activate` | n/a | No |
-| Event (server to clients) | `token.moved`, `door.toggled`, `object.revealed`, `scene.activated` | Yes, with sequence number | No |
+| Command (client to server) | `token.move`, `scene.edit`, `scene.activate` | n/a | No |
+| Event (server to clients) | `token.moved`, `door.toggled`, `item.hidden`, `scene.activated` | Yes, with sequence number | No |
 | Transient (relayed) | drag previews, annotation points | No | Yes |
 
 ### Command flow
@@ -197,6 +208,8 @@ Each client has one WebSocket. JSON is used for all messages; payloads at this s
 2. The server validates the schema, checks permission and rules, commits to SQLite, then broadcasts an event with the next sequence number of its stream.
 3. The originating client matches the command ID and drops its local prediction in favour of the event.
 4. If the command is rejected, only the originator is told, and it rolls the prediction back.
+
+Everything one command changes reaches a client in a single message, so nobody sees half of it. The DM's edits to a scene are one command, `scene.edit`, which carries the scene events themselves; the server checks and then applies them.
 
 A room processes commands one at a time. If two people move the same token, the later command wins.
 
@@ -218,6 +231,7 @@ While a token is dragged, its position is sent as a transient message at 20 Hz, 
 - On connect, the client sends the server epoch, its current scene and the last sequence number it saw in each stream. The epoch is a random value generated at each server start.
 - If the epoch and scene match and each gap is within that stream's last 1,000 events, the server replays the missing events. Otherwise it sends a full snapshot.
 - The snapshot and later events share one connection, so nothing can fall between them.
+- Every 30 seconds the server sends a checksum of scenes that have changed. A client whose copy differs asks for a snapshot.
 - Unacknowledged commands are discarded on reconnect, and the user sees the authoritative state.
 
 ### Slow clients
@@ -328,11 +342,11 @@ Token visibility and explored areas are calculated on the CPU from the same poly
 
 ### Explored areas
 
-Explored state is a bitmap per scene with 8 samples per grid cell side, capped at 2048 × 2048 samples (512 KB). Whatever becomes visible to the party is added to it, whether the cause is a move, a door, a light or a change in ambient level or rule set. Areas in darkness that nobody can perceive are not added. Only the viewers and lights that changed are processed.
+Explored state is a bitmap per scene with 8 samples per grid cell side, capped at 2048 × 2048 samples (512 KB). While the scene is active, whatever becomes visible to the party is added to it, whether the cause is a move, a door, a light or a change in ambient level or rule set. Areas in darkness that nobody can perceive are not added. Only the viewers and lights that changed are processed.
 
 For a committed move of a viewer or light-carrying token, visibility is sampled once per cell along the path. A carried light moves with each sample, so it also reveals areas to the other viewers as it passes.
 
-Server and client both do this with the same shared code, so no fog data is sent during play. The bitmap travels only in snapshots.
+Server and client both do this with the same shared code, so no fog data is sent during play. The bitmap travels only in snapshots, as run lengths.
 
 A long move can need dozens of samples, which would not fit in one frame. The client therefore records exploration in a web worker, which follows the same events and returns the updated bitmap. The destination comes first and the path follows in slices. Each queued sample uses the walls and lights as they were when the move was committed, so a door closing in the meantime does not change the result.
 
@@ -375,10 +389,10 @@ The DM can also preview the player view. All three views are the same applicatio
 
 ### Invites
 
-- On first start, the server prints a one-time link that claims the DM seat.
+- On first start, the server prints a one-time link that claims the DM seat. A command prints a new one when needed.
 - The DM creates a named seat for each player and sends that player its invite link. Spectators share one link.
 - The link carries a random 128-bit secret in the URL fragment, which browsers do not send in requests, so it stays out of proxy logs. The client posts it once and receives an `HttpOnly`, `SameSite=Strict` session cookie.
-- The server stores only a hash of the secret.
+- The server stores only a hash of the secret, so a link can be shown only once.
 - A player link works until it is replaced, so players can rejoin from another device. Replacing or revoking it ends that seat's sessions and closes its connections immediately.
 
 ### Permissions
@@ -442,7 +456,7 @@ An object may have a private DM note, which the player interface never displays.
 The tracker is an ordered list of entries, a current entry and a round number. Only the DM operates it; players and spectators see it read-only. It does not restrict when players can move their tokens.
 
 - An entry has a name, an initiative value, an optional linked token and a hidden flag.
-- Entries sort by value, highest first. The DM can drag to reorder ties.
+- Entries sort by value, highest first. The DM can reorder ties.
 - Advancing past the last entry starts the next round.
 - Hidden entries appear only to the DM. When one is active, players see "DM's turn".
 - The current entry's token is highlighted on the map if the viewer can see it.
@@ -460,24 +474,20 @@ Annotations are freehand strokes that fade 5 seconds after the stroke ends.
 
 ### Grid
 
-Positions are stored as continuous coordinates in cell units. Snapping is a client-side aid that can be set per scene and bypassed with a modifier key. Each scene sets its grid size in pixels, its offset and its distance per cell.
+Positions are stored as continuous coordinates in cell units. Snapping is a client-side aid that can be set per scene and bypassed with a modifier key. Each scene sets its grid size in pixels, its offset and its distance per cell. When the DM adjusts size or offset, everything on the map keeps its place on the picture. If the number of cells changes, explored areas are reset.
 
 ## 10. Data model
 
-| Table | Main fields |
-|---|---|
-| `campaign` | name, active scene, next scene, rule set, player movement on |
-| `seat` | campaign, name, role, colour, invite hash, muted |
-| `login` | seat, cookie hash, expiry |
-| `asset` | content hash, kind, dimensions |
-| `scene` | campaign, name, order, map asset, grid settings, ambient light, rule set override, arrival point, explored bitmap |
-| `wall` | scene, endpoints, type, open, hidden |
-| `token` | scene, name, image asset, position, rotation, size, viewer flag, sight radius, darkvision radius, low-light vision, hidden |
-| `object` | scene, name, image asset, position, rotation, size, DM note, hidden |
-| `light` | scene, token or object (optional), position, bright radius, low-light radius, on |
-| `token_grant` | token, seat |
-| `initiative` | campaign, round, current entry |
-| `initiative_entry` | campaign, token (optional), name, value, order, hidden |
+| Table | Columns | Contents of `data` |
+|---|---|---|
+| `campaign` | id, data | name, active scene, next scene, rule set, player movement, grants, initiative, scene list in order |
+| `seat` | id, campaign, data, invite hash | name, role, colour, muted |
+| `login` | cookie hash, seat, expiry | |
+| `asset` | id (content hash), campaign, data | kind, name, dimensions, zoom levels |
+| `scene` | id, campaign, data, explored bitmap | name, map, grid settings, ambient light, rule set override, arrival point |
+| `item` | scene, kind, id, data | one wall, token, object or light with all its fields |
+
+`data` is JSON in the same form as in memory. The server never queries by these fields, because a room keeps its whole state in memory. After a command it writes only the rows whose items changed.
 
 SQLite runs in WAL mode. Each command commits before its event is broadcast. The explored bitmap is the exception: it is saved at most every 5 seconds and on shutdown, so a crash can lose a few seconds of exploration.
 

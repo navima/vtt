@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_GRID, DEMO_SCENE, ExplorationTracker, NO_INITIATIVE, advance, applyCampaignEvent, applyEvent, arrivalPlaces, copyScene, createTestScene,
+  decodeExplored, encodeExplored, fromBase64, gridDistance, mapCells, packScene, random, removeEntries, reorderTie, saveEntry, sceneChecksum,
+  toBase64, unpackScene, type CampaignState, type InitiativeEntry, type SceneEvent,
+} from '../src/index';
+
+const demo = createTestScene(DEMO_SCENE);
+const entry = (id: string, value: number, extra: Partial<InitiativeEntry> = {}): InitiativeEntry => ({ id, name: id, value, token: null, hidden: false, ...extra });
+
+describe('initiative', () => {
+  const three = [entry('a', 5), entry('b', 20), entry('c', 5)].reduce(saveEntry, NO_INITIATIVE);
+
+  it('sorts by value and lets only ties be reordered', () => {
+    expect(three.entries.map((e) => e.id)).toEqual(['b', 'a', 'c']);
+    expect(reorderTie(three, 'c', -1).entries.map((e) => e.id)).toEqual(['b', 'c', 'a']);
+    expect(reorderTie(three, 'a', -1)).toBe(three);
+  });
+
+  it('counts rounds in both directions', () => {
+    let i = advance(three, 1);
+    expect([i.current, i.round]).toEqual(['b', 1]);
+    i = advance(advance(advance(i, 1), 1), 1);
+    expect([i.current, i.round]).toEqual(['b', 2]);
+    i = advance(i, -1);
+    expect([i.current, i.round]).toEqual(['c', 1]);
+  });
+
+  it('passes the turn on when the current entry goes', () => {
+    expect(removeEntries({ ...three, current: 'b' }, ['b', 'a']).current).toBe('c');
+    const wrapped = removeEntries({ ...three, current: 'c' }, ['c']);
+    expect([wrapped.current, wrapped.round]).toEqual(['b', 2]);
+    expect(removeEntries({ ...three, current: 'a' }, ['a', 'b', 'c'])).toEqual(NO_INITIATIVE);
+  });
+
+  it('drops the entry and grants of a deleted token', () => {
+    const campaign: CampaignState = {
+      id: 'c', name: 'c', activeScene: 's', nextScene: null, ruleSet: 'dnd5e', playerMovement: true, seats: new Map(), scenes: [],
+      grants: new Map([['t', ['p']], ['u', ['p']]]), initiative: { ...saveEntry(three, entry('t', 9, { token: 't' })), current: 't' },
+    };
+    const next = applyCampaignEvent(campaign, { type: 'tokens.forgotten', ids: ['t'] });
+    expect([...next.grants.keys()]).toEqual(['u']);
+    expect(next.initiative.current).toBe('a');
+  });
+});
+
+describe('grid', () => {
+  const map = { asset: 'x', width: 1000, height: 500, levels: 1 };
+
+  it('covers the whole picture', () => {
+    expect(mapCells(map, DEFAULT_GRID)).toEqual({ cols: 10, rows: 5 });
+    expect(mapCells(map, { ...DEFAULT_GRID, offsetX: 30 })).toEqual({ cols: 11, rows: 5 });
+  });
+
+  it('keeps items at the same place on the picture when it is adjusted', () => {
+    const before = { ...demo, map, grid: DEFAULT_GRID, cols: 10, rows: 5, walls: new Map([['w', { ...[...demo.walls.values()][0]!, id: 'w', x1: 2, y1: 1, x2: 4, y2: 1 }]]) };
+    const grid = { ...DEFAULT_GRID, size: 50, offsetX: 25 };
+    const after = applyEvent(before, { type: 'scene.layout', map, grid, ...mapCells(map, grid) });
+    // Pixel 200 is 3.5 cells from the first line at pixel 25, which is line 1.
+    expect(after.walls.get('w')).toMatchObject({ x1: 4.5, y1: 2, x2: 8.5, y2: 2 });
+  });
+
+  it('counts diagonals by rule set', () => {
+    expect(gridDistance('dnd5e', [0, 0], [4, 3])).toBe(4);
+    expect(gridDistance('pf2e', [0, 0], [4, 3])).toBe(5);
+  });
+
+  it('places arriving tokens apart, near the arrival point and not behind walls', () => {
+    const places = arrivalPlaces(demo, [1, 1, 2, 1]);
+    expect(new Set(places.map(String)).size).toBe(4);
+    for (const [x, y] of places) expect(Math.hypot(x - demo.arrival[0], y - demo.arrival[1])).toBeLessThan(6);
+  });
+});
+
+describe('transport', () => {
+  it('carries a scene unchanged', () => {
+    const back = unpackScene(JSON.parse(JSON.stringify(packScene(demo))));
+    expect(back).toEqual(demo);
+    expect(sceneChecksum(back)).toBe(sceneChecksum(demo));
+    const door = [...demo.walls.values()].find((w) => w.kind === 'door')!;
+    expect(sceneChecksum(applyEvent(demo, { type: 'door.toggled', id: door.id, open: !door.open }))).not.toBe(sceneChecksum(demo));
+  });
+
+  it('carries explored areas unchanged', () => {
+    const rnd = random(3);
+    for (const p of [0, 0.01, 0.5, 1]) {
+      const data = Uint8Array.from({ length: 5000 }, () => (rnd() < p ? 255 : 0));
+      expect(decodeExplored(fromBase64(toBase64(encodeExplored(data))), 5000)).toEqual(data);
+    }
+  });
+
+  it('copies a scene under new IDs, keeping carried lights attached', () => {
+    const copy = copyScene(demo, 'copy');
+    expect([...copy.tokens.keys()].some((id) => demo.tokens.has(id))).toBe(false);
+    const carried = [...copy.lights.values()].filter((l) => l.carrier);
+    expect(carried.length).toBeGreaterThan(0);
+    for (const l of carried) expect(copy.tokens.has(l.carrier!)).toBe(true);
+  });
+});
+
+describe('exploration tracker', () => {
+  const any = (e: ExplorationTracker) => e.exploration.data.includes(255);
+
+  it('records nothing until the scene is active', () => {
+    const t = new ExplorationTracker(demo, 'dnd5e', false);
+    t.apply({ type: 'token.moved', id: 't0', path: [[25, 25], [21.5, 21.5]] }, 'dnd5e');
+    expect(any(t)).toBe(false);
+    t.record(true);
+    expect(any(t)).toBe(true);
+  });
+
+  it('gives the same result after joining half way', () => {
+    const rnd = random(5);
+    const events: SceneEvent[] = Array.from({ length: 30 }, (_, i) => i % 3
+      ? { type: 'token.moved', id: `t${i % 4}`, path: [[21.5, 21.5], [20 + Math.floor(rnd() * 20) + 0.5, 20 + Math.floor(rnd() * 20) + 0.5]] }
+      : { type: 'light.toggled', id: `l${i % 10}`, on: rnd() < 0.5 });
+    const whole = new ExplorationTracker(demo, 'dnd5e', true);
+    for (const e of events.slice(0, 15)) whole.apply(e, 'dnd5e');
+    whole.exploration.process(Infinity);
+    const joined = new ExplorationTracker(whole.scene, 'dnd5e', true, whole.exploration.data);
+    for (const e of events.slice(15)) for (const t of [whole, joined]) t.apply(e, 'dnd5e');
+    for (const t of [whole, joined]) t.exploration.process(Infinity);
+    expect(joined.exploration.data.every((v, i) => v === whole.exploration.data[i])).toBe(true);
+  });
+});

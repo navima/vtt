@@ -18,7 +18,7 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.stack));
   page.on('console', (m) => ['error', 'warning'].includes(m.type()) && errors.push(m.text()));
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/sandbox`);
   await page.waitForFunction(() => window.view);
   const settle = () => page.waitForFunction(() => view.tiles.loaded && !game.exploration.busy && !view.scheduled && !view.reduced);
   const shot = async (name) => { await settle(); await page.screenshot({ path: `${out}/${name}.png` }); };
@@ -115,7 +115,7 @@ try {
   await page.getByLabel('Scene').selectOption('field');
   await page.evaluate(() => {
     for (const l of game.scene.lights.values()) game.apply({ type: 'light.toggled', id: l.id, on: false });
-    game.apply({ type: 'scene.ambient', ambient: 0 });
+    game.apply({ type: 'scene.changed', change: { ambient: 0 } });
     game.resetExploration(0);
   });
   await role('player');
@@ -151,7 +151,7 @@ try {
   const p2 = await patch(...spot.near);
   const far = await patch(...spot.far);
   await shot('5-darkness-pf2e');
-  await page.evaluate(() => game.apply({ type: 'scene.ambient', ambient: 2 }));
+  await page.evaluate(() => game.apply({ type: 'scene.changed', change: { ambient: 2 } }));
   await settle();
   const day = await patch(...spot.near);
   const numbers = JSON.stringify({ e5, p2, far, day });
@@ -212,7 +212,7 @@ try {
       'light switch': () => game.apply({ type: 'light.toggled', id: light.id, on: !light.on }),
       'object hidden': () => game.apply({ type: 'item.hidden', kind: 'objects', ids: [object.id], hidden: !object.hidden }),
       'object selected': () => view.select(object.id, false),
-      'door added': () => game.apply({ type: 'wall.added', wall: door }),
+      'door added': () => game.apply({ type: 'items.added', kind: 'walls', items: [door] }),
       'door opened': () => game.apply({ type: 'door.toggled', id: door.id, open: true }),
       'light rules': () => game.setCampaign({ ruleSet: 'dnd5e' }),
       'player view': () => game.setRole('player'),

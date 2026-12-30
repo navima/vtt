@@ -1,13 +1,22 @@
-import { blocksMovement, pathBlocked, type Point, type SceneEvent, type Token, type Wall } from '@vtt/shared';
-import { ColorMatrixFilter, Container, Graphics, Sprite, type WebGLRenderer } from 'pixi.js';
-import { createArt } from './art';
+import {
+  gridDistance, newId, pathBlocked, type ItemKind, type MapObject, type Point, type SceneEdit, type SceneEvent, type Token, type Wall,
+} from '@vtt/shared';
+import { ColorMatrixFilter, Container, Graphics, Sprite, Text, type Texture, type WebGLRenderer } from 'pixi.js';
+import { Pictures } from './art';
 import { FogRenderer } from './fog';
-import type { Game } from './game';
+import type { Game, GameChange } from './game';
 import { GpuTimer, type Perf } from './perf';
 import { gridShader, positionMesh, quad, setPositions } from './shaders';
 import { TileLayer, type Viewport } from './tiles';
 
-export type Tool = 'select' | 'draw' | 'wall';
+export type Tool = 'select' | 'draw' | 'measure' | 'wall' | 'token' | 'object' | 'light' | 'arrival';
+/** Tools that put one thing on the map per click. */
+export type Placeable = Extract<Tool, 'token' | 'object' | 'light' | 'arrival'>;
+
+export interface Hit {
+  kind: ItemKind;
+  id: string;
+}
 
 interface Stroke {
   graphics: Graphics;
@@ -23,13 +32,17 @@ interface Preview {
   y: number;
   targetX: number;
   targetY: number;
+  /** The token itself is at the target, so the preview is over once it arrives there. */
+  ending: boolean;
 }
 
 type Drag =
   | { kind: 'pan'; x: number; y: number; moved: boolean; click: (() => void) | null }
   | { kind: 'token'; id: string; offset: Point; path: Point[]; x: number; y: number }
-  | { kind: 'draw'; stroke: string }
-  | { kind: 'wall'; from: Point; to: Point };
+  | { kind: 'item'; of: 'objects' | 'lights'; id: string; offset: Point; x: number; y: number; moved: boolean; click: () => void }
+  | { kind: 'draw'; stroke: string; unsent: number[]; sentAt: number }
+  | { kind: 'wall'; at: Point }
+  | { kind: 'measure' | 'box'; from: Point; to: Point };
 
 /** Map and fog are drawn with at most this many pixels while the camera moves on a slow machine. */
 const MOTION_PIXELS = 1_500_000;
@@ -43,10 +56,19 @@ const SLOW_FRAMES = 3;
 const FADE_MS = 5000;
 const STROKE_TIMEOUT_MS = 2000;
 const PULSE_MS = 1200;
+/** Annotation points are sent in batches this far apart. */
+const STROKE_BATCH_MS = 50;
+/** After a scene switch, the old picture stays for at most this long while the new map loads. */
+const HOLD_MS = 3000;
+/** Screen distance within which walls snap to the ends of others. */
+const WALL_SNAP_PIXELS = 14;
+const HIDDEN_TINT = 0xd9a6ff;
 
 export class MapView {
   tool: Tool = 'select';
   snap = true;
+  /** What the wall tool draws. */
+  wallKind: Wall['kind'] = 'wall';
   /** DM only: draw lighting and fog as a translucent overlay. */
   dmFog = true;
   readonly selection = new Set<string>();
@@ -56,10 +78,16 @@ export class MapView {
   motionQuality: 'auto' | 'full' | 'reduced' = 'auto';
   onUiChange = () => {};
   onNotice = (_text: string) => {};
+  /** A click with one of the placing tools. */
+  onPlace = (_what: Placeable, _at: Point) => {};
+  /** Right click by the DM, in page coordinates. */
+  onMenu = (_x: number, _y: number, _hit: Hit | null) => {};
+  /** The pointer is over something with a name, or no longer. */
+  onHover = (_name: string | null, _x: number, _y: number) => {};
 
   private readonly fog: FogRenderer;
   private readonly gpu: GpuTimer;
-  private readonly art = createArt();
+  private readonly art: Pictures;
   private readonly sceneRoot = new Container();
   private readonly mapWorld = this.sceneRoot.addChild(new Container());
   private readonly grid = positionMesh(gridShader());
@@ -72,6 +100,8 @@ export class MapView {
   private readonly dmLayer = new Container();
   private readonly dmWalls = new Graphics();
   private readonly dmLights = new Container();
+  private readonly arrival = new Graphics();
+  private readonly label = new Text({ text: '', anchor: { x: 0.5, y: 1.4 }, style: { fontFamily: 'system-ui, sans-serif', fontSize: 30, fontWeight: '600', fill: 0xffffff, stroke: { color: 0x101014, width: 6 } } });
   private readonly strokeLayer = new Container();
   private readonly overlay = new Graphics();
   private readonly tokenSprites = new Map<string, Sprite>();
@@ -82,6 +112,12 @@ export class MapView {
   private pulses: { x: number; y: number; size: number; start: number }[] = [];
 
   private drag: Drag | null = null;
+  /** The wall being drawn: from the last corner to the pointer. */
+  private chain: { from: Point; to: Point } | null = null;
+  private hovered: string | null = null;
+  private holdUntil = 0;
+  private readonly cameras = new Map<string, { x: number; y: number; scale: number }>();
+  private openScene = '';
   private width = 1;
   private height = 1;
   private scheduled = false;
@@ -105,17 +141,19 @@ export class MapView {
     this.fog = new FogRenderer(renderer);
     this.gpu = new GpuTimer(renderer.gl as WebGL2RenderingContext, perf);
     this.tiles = new TileLayer(() => this.invalidate());
+    this.art = new Pictures(() => { this.stateDirty = this.mapDirty = true; this.invalidate(); });
     this.mapWorld.addChild(this.tiles.container, this.grid, this.objects, this.doors);
     const desaturate = new ColorMatrixFilter();
     desaturate.desaturate();
     this.greyTokens.filters = [desaturate];
     this.dmLayer.addChild(this.dmWalls, this.dmLights);
-    this.world.addChild(this.greyTokens, this.tokens, this.dmLayer, this.strokeLayer, this.overlay);
+    this.world.addChild(this.arrival, this.greyTokens, this.tokens, this.dmLayer, this.strokeLayer, this.overlay, this.label);
     this.screenRoot.addChild(this.fog.composite, this.world);
 
-    game.onChange((event) => {
+    this.openScene = game.scene.id;
+    game.onChange((change) => {
       this.stateDirty = true;
-      if (event) this.pulseRevealed(event);
+      this.follow(change);
       this.invalidate();
       this.onUiChange();
     });
@@ -125,6 +163,43 @@ export class MapView {
 
   get gpuTimingAvailable() {
     return this.gpu.available;
+  }
+
+  /** Shows what a change did to the map. */
+  private follow({ events, opened }: GameChange) {
+    const { game } = this;
+    if (opened) {
+      this.drag = this.chain = null;
+      this.previews.clear();
+      if (game.scene.id !== this.openScene) {
+        this.cameras.set(this.openScene, { ...this.camera });
+        this.openScene = game.scene.id;
+        this.selection.clear();
+        this.pulses = [];
+        this.clearAnnotations();
+        const known = this.cameras.get(game.scene.id);
+        if (known) {
+          Object.assign(this.camera, known);
+          this.moveCamera();
+        } else {
+          this.showParty();
+        }
+        this.holdUntil = performance.now() + HOLD_MS;
+      }
+    }
+    for (const id of this.selection) if (!this.kindOf(id)) this.selection.delete(id);
+    for (const e of events) {
+      if (e.type === 'token.moved') this.glide(e.id);
+      else this.pulseRevealed(e);
+    }
+  }
+
+  /** Lets a token slide from where it is on screen to its new place. */
+  private glide(id: string) {
+    const token = this.game.scene.tokens.get(id), sprite = this.tokenSprites.get(id);
+    if (!token || !sprite) return;
+    const { x, y } = this.previews.get(id) ?? sprite.position;
+    this.previews.set(id, { x, y, targetX: token.x, targetY: token.y, ending: true });
   }
 
   invalidate() {
@@ -159,6 +234,15 @@ export class MapView {
     this.centreOn(cols / 2, rows / 2, Math.min(this.width / cols, this.height / rows));
   }
 
+  /** Centres on the tokens this seat controls, or shows the whole map. */
+  showParty() {
+    const { scene, campaign, seat } = this.game;
+    const own = [...scene.tokens.values()].filter((t) => campaign.grants.get(t.id)?.includes(seat));
+    if (!own.length) return this.fitScene();
+    const mean = (of: (t: Token) => number) => own.reduce((sum, t) => sum + of(t), 0) / own.length;
+    this.centreOn(mean((t) => t.x), mean((t) => t.y), Math.min(this.width, this.height) / 18);
+  }
+
   panBy(dx: number, dy: number) {
     this.camera.x += dx / this.camera.scale;
     this.camera.y += dy / this.camera.scale;
@@ -177,12 +261,12 @@ export class MapView {
   /** Live drag position from another client. Null ends the preview. */
   preview(id: string, at: Point | null) {
     const token = this.game.scene.tokens.get(id);
-    if (!at || !token) {
-      this.previews.delete(id);
-    } else {
+    if (!at) {
+      this.glide(id);
+    } else if (token) {
       const p = this.previews.get(id);
-      if (p) { p.targetX = at[0]; p.targetY = at[1]; }
-      else this.previews.set(id, { x: token.x, y: token.y, targetX: at[0], targetY: at[1] });
+      if (p) { p.targetX = at[0]; p.targetY = at[1]; p.ending = false; }
+      else this.previews.set(id, { x: token.x, y: token.y, targetX: at[0], targetY: at[1], ending: false });
     }
     // Only token positions change, and those are applied every frame.
     this.invalidate();
@@ -210,11 +294,53 @@ export class MapView {
 
   toggleHidden() {
     const { scene } = this.game;
+    const events: SceneEdit[] = [];
     for (const kind of ['tokens', 'objects', 'walls'] as const) {
-      const ids = [...this.selection].filter((id) => scene[kind].has(id));
-      if (!ids.length) continue;
-      this.game.dmEvent({ type: 'item.hidden', kind, ids, hidden: ids.some((id) => !scene[kind].get(id)!.hidden) });
+      // Only doors can be secret.
+      const ids = [...this.selection].filter((id) => scene[kind].has(id) && (kind !== 'walls' || scene.walls.get(id)!.kind === 'door'));
+      if (ids.length) events.push({ type: 'item.hidden', kind, ids, hidden: false });
     }
+    // One step for everything, so that a mixed selection ends up all hidden or all shown.
+    const hidden = events.some((e) => e.type === 'item.hidden' && e.ids.some((id) => !scene[e.kind].get(id)!.hidden));
+    if (events.length) this.game.edit(...events.map((e) => ({ ...e, hidden }) as SceneEdit));
+  }
+
+  deleteSelection() {
+    const { scene } = this.game;
+    // Lights first, because those carried by a deleted token go with it.
+    const events = (['lights', 'tokens', 'objects', 'walls'] as const).flatMap((kind): SceneEdit[] => {
+      const ids = [...this.selection].filter((id) => scene[kind].has(id));
+      return ids.length ? [{ type: 'items.removed', kind, ids }] : [];
+    });
+    this.selection.clear();
+    this.game.edit(...events);
+  }
+
+  rotateSelection(by: number) {
+    const { scene } = this.game;
+    for (const id of this.selection) {
+      if (scene.tokens.has(id)) this.game.rotateToken(id, by);
+      const object = scene.objects.get(id);
+      if (object) this.game.edit({ type: 'item.changed', kind: 'objects', id, change: { rotation: (object.rotation + by + 360) % 360 } });
+    }
+  }
+
+  setTool(tool: Tool) {
+    this.tool = tool;
+    this.chain = null;
+    this.invalidate();
+  }
+
+  /** Ends whatever is in progress. Returns whether there was anything. */
+  cancel(): boolean {
+    const busy = !!this.drag || !!this.chain || this.selection.size > 0 || this.tool !== 'select';
+    if (this.drag?.kind === 'token') this.game.sendDrag(this.drag.id, null);
+    if (this.drag || this.chain) this.drag = this.chain = null;
+    else if (this.tool !== 'select') this.tool = 'select';
+    else this.select(null, false);
+    this.invalidate();
+    this.onUiChange();
+    return busy;
   }
 
   /** Whether map and fog are currently drawn at reduced resolution. */
@@ -280,6 +406,13 @@ export class MapView {
       perf.measure('sync', () => this.syncState());
       this.stateDirty = false;
     }
+    if (this.holdUntil) {
+      // Keep showing the previous scene until there is something to see of the new one.
+      this.tiles.update(view);
+      if (now < this.holdUntil && !(this.tiles.loaded && !game.exploration.busy)) return this.invalidate();
+      this.holdUntil = 0;
+      this.cameraDirty = true;
+    }
     this.fog.setExplored(game.exploration.map);
     this.positionTokens(view);
     animating = this.drawEffects(performance.now()) || animating;
@@ -318,9 +451,12 @@ export class MapView {
   private stepPreviews(interval: number): boolean {
     let moving = false;
     const k = 1 - Math.exp(-interval / 50);
-    for (const p of this.previews.values()) {
+    for (const [id, p] of this.previews) {
       const dx = p.targetX - p.x, dy = p.targetY - p.y;
-      if (Math.abs(dx) + Math.abs(dy) < 0.002) continue;
+      if (Math.abs(dx) + Math.abs(dy) < 0.002) {
+        if (p.ending) this.previews.delete(id);
+        continue;
+      }
       p.x += dx * k;
       p.y += dy * k;
       moving = true;
@@ -332,29 +468,30 @@ export class MapView {
     const { game } = this;
     const { scene } = game;
     const dm = game.role === 'dm';
-    this.tiles.setScene(scene);
+    if (this.tiles.setScene(scene)) this.mapDirty = true;
     setPositions(this.grid, quad(scene.cols, scene.rows));
     this.fog.setVision(game.vision);
 
     this.syncSprites(this.objectSprites, scene.objects.values(), (o, s) => {
-      s.texture = this.art.objects[o.art]!;
-      s.position.set(o.x, o.y);
-      s.setSize(o.size * 0.8);
+      show(s, this.art.get('objects', o.image, o.name), o.size * 0.9, o.rotation);
+      const at = this.drag?.kind === 'item' && this.drag.id === o.id ? this.drag : o;
+      s.position.set(at.x, at.y);
       s.visible = dm || !o.hidden;
-      s.alpha = o.hidden ? 0.5 : 1;
-      s.tint = this.selection.has(o.id) ? 0x9fd8ff : 0xffffff;
+      s.alpha = o.hidden ? 0.55 : 1;
+      s.tint = o.hidden ? HIDDEN_TINT : 0xffffff;
     }, this.objects);
 
     this.syncSprites(this.tokenSprites, scene.tokens.values(), (t, s) => {
       const seen = game.perceived.get(t.id)!;
-      s.texture = this.art.tokens[t.art]!;
-      s.setSize(t.size * 0.92);
+      show(s, this.art.get('tokens', t.image, t.name), t.size * 0.92, t.rotation);
       s.renderable = dm || (!t.hidden && (t.viewer || seen.level > 0));
-      s.alpha = t.hidden ? 0.5 : 1;
-      s.tint = dm || seen.level === 2 ? 0xffffff : 0xa0a0a0;
+      s.alpha = t.hidden ? 0.55 : 1;
+      s.tint = t.hidden ? HIDDEN_TINT : dm || seen.level === 2 ? 0xffffff : 0xa0a0a0;
       const layer = !dm && seen.grey ? this.greyTokens : this.tokens;
       if (s.parent !== layer) layer.addChild(s);
     }, this.tokens);
+    // New sprites are appended, but one that changed layers must not end up above the others.
+    this.sortTokens();
     this.greyTokens.visible = this.greyTokens.children.length > 0;
 
     if (this.drawnWalls !== scene.walls || this.drawnRole !== game.role) {
@@ -363,9 +500,13 @@ export class MapView {
       this.drawWalls(scene.walls.values(), dm);
     }
     this.dmLayer.visible = dm;
+    const [ax, ay] = scene.arrival;
+    this.arrival.visible = dm;
+    ring(this.arrival.clear(), ax, ay, 0.38).moveTo(ax - 0.2, ay).lineTo(ax + 0.2, ay).moveTo(ax, ay - 0.2).lineTo(ax, ay + 0.2).stroke({ width: 0.07, color: 0x7dffb0 });
     this.syncSprites(this.lightSprites, scene.lights.values(), (l, s) => {
       s.texture = this.art.light;
-      s.position.set(l.x, l.y);
+      const at = this.drag?.kind === 'item' && this.drag.id === l.id ? this.drag : l;
+      s.position.set(at.x, at.y);
       s.setSize(0.8);
       s.visible = !l.carrier;
       s.alpha = l.on ? 1 : 0.3;
@@ -387,6 +528,17 @@ export class MapView {
     for (const id of unused) {
       sprites.get(id)!.destroy();
       sprites.delete(id);
+    }
+  }
+
+  private sortTokens() {
+    for (const layer of [this.tokens, this.greyTokens]) {
+      const wanted: Sprite[] = [];
+      for (const id of this.game.scene.tokens.keys()) {
+        const s = this.tokenSprites.get(id)!;
+        if (s.parent === layer) wanted.push(s);
+      }
+      if (wanted.some((s, i) => layer.children[i] !== s)) wanted.forEach((s, i) => layer.setChildIndex(s, i));
     }
   }
 
@@ -421,7 +573,7 @@ export class MapView {
     for (const [kind, color] of [['wall', 0xff5a5a], ['window', 0x5ac8ff], ['door', 0xd77bff]] as const) {
       const some = lines.filter((w) => w.kind === kind);
       for (const w of some) dmWalls.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2);
-      if (some.length) dmWalls.stroke({ width: 0.07, color });
+      if (some.length) dmWalls.stroke({ width: 0.07, color, cap: 'round' });
     }
   }
 
@@ -444,40 +596,75 @@ export class MapView {
     }
 
     const { overlay, game, drag } = this;
+    const { scene, campaign } = game;
     overlay.clear();
+    const shownAt = (id: string) => this.tokenSprites.get(id)!.position;
+    const turn = campaign.initiative.entries.find((e) => e.id === campaign.initiative.current);
+    if (turn?.token && (game.role === 'dm' || !turn.hidden)) {
+      const t = scene.tokens.get(turn.token);
+      if (t && this.tokenSprites.get(t.id)?.renderable) ring(overlay, shownAt(t.id).x, shownAt(t.id).y, t.size * 0.56).stroke({ width: 0.1, color: 0xffc83d });
+    }
     for (const id of this.selection) {
-      const t = game.scene.tokens.get(id);
-      if (!t) continue;
-      const at = drag?.kind === 'token' && drag.id === id ? drag : t;
-      overlay.circle(at.x, at.y, t.size * 0.5).stroke({ width: 0.07, color: 0x9fd8ff });
+      const t = scene.tokens.get(id), w = scene.walls.get(id);
+      const item = scene.objects.get(id) ?? scene.lights.get(id);
+      if (t) ring(overlay, shownAt(id).x, shownAt(id).y, t.size * 0.5);
+      else if (w) overlay.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2);
+      else if (item) {
+        const at = drag?.kind === 'item' && drag.id === id ? drag : item;
+        ring(overlay, at.x, at.y, 'size' in item ? item.size * 0.55 : 0.45);
+      } else continue;
+      overlay.stroke({ width: w ? 0.16 : 0.07, color: 0x9fd8ff });
     }
+    let measured: { from: Point; to: Point } | null = null;
     if (drag?.kind === 'token') {
-      const [x, y] = drag.path[0]!;
       const blocked = game.role !== 'dm' && !this.legalPath(drag);
-      overlay.moveTo(x, y).lineTo(drag.x, drag.y).stroke({ width: 0.06, color: blocked ? 0xff5a5a : 0x9fd8ff });
+      measured = { from: drag.path[0]!, to: [drag.x, drag.y] };
+      overlay.moveTo(...measured.from).lineTo(...measured.to).stroke({ width: 0.06, color: blocked ? 0xff5a5a : 0x9fd8ff });
+    } else if (drag?.kind === 'measure') {
+      measured = drag;
+      overlay.moveTo(...drag.from).lineTo(...drag.to).stroke({ width: 0.08, color: 0xffe08a, cap: 'round' });
+    } else if (drag?.kind === 'box') {
+      const [x1, y1] = drag.from, [x2, y2] = drag.to;
+      overlay.rect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)).fill({ color: 0x9fd8ff, alpha: 0.12 }).stroke({ width: 0.05, color: 0x9fd8ff });
     }
-    if (drag?.kind === 'wall') overlay.moveTo(...drag.from).lineTo(...drag.to).stroke({ width: 0.1, color: 0xff5a5a });
+    this.label.visible = !!measured;
+    if (measured) {
+      const { distance, unit } = scene.grid;
+      this.label.text = `${Math.round(gridDistance(game.rules, measured.from, measured.to) * distance * 100) / 100} ${unit}`;
+      this.label.position.set(...measured.to);
+      this.label.scale.set((devicePixelRatio * 0.6) / this.camera.scale);
+    }
+    if (this.chain) {
+      overlay.moveTo(...this.chain.from).lineTo(...this.chain.to).stroke({ width: 0.1, color: 0xff5a5a });
+      overlay.circle(...this.chain.from, 0.12).circle(...this.chain.to, 0.12).fill(0xffffff);
+    }
     this.pulses = this.pulses.filter((p) => now - p.start < PULSE_MS);
     for (const p of this.pulses) {
       const k = (now - p.start) / PULSE_MS;
-      overlay.circle(p.x, p.y, p.size * (0.5 + k)).stroke({ width: 0.1, color: 0xffe08a, alpha: 1 - k });
+      ring(overlay, p.x, p.y, p.size * (0.5 + k)).stroke({ width: 0.1, color: 0xffe08a, alpha: 1 - k });
     }
     return this.strokes.size > 0 || this.pulses.length > 0;
   }
 
   private pulseRevealed(event: SceneEvent) {
     if (event.type !== 'item.hidden' || event.hidden) return;
-    const { scene, exploration, perceived } = this.game;
+    const { scene, exploration, perceived, role } = this.game;
+    const add = (x: number, y: number, size: number, shown: boolean) => {
+      if (shown || role === 'dm') this.pulses.push({ x, y, size, start: performance.now() });
+    };
     for (const id of event.ids) {
       if (event.kind === 'walls') {
         const w = scene.walls.get(id);
-        if (w) this.pulses.push({ x: (w.x1 + w.x2) / 2, y: (w.y1 + w.y2) / 2, size: 1, start: performance.now() });
+        if (!w) continue;
+        const x = (w.x1 + w.x2) / 2, y = (w.y1 + w.y2) / 2;
+        // The middle of a door lies on the edge of what was seen, so look on both sides.
+        const nx = (w.y2 - w.y1) * 0.3, ny = (w.x1 - w.x2) * 0.3;
+        add(x, y, 1, exploration.isExplored(x + nx, y + ny) || exploration.isExplored(x - nx, y - ny));
         continue;
       }
       const item = scene[event.kind].get(id);
       if (!item) continue;
-      const shown = event.kind === 'tokens' ? perceived.get(id)!.level > 0 : exploration.isExplored(item.x, item.y);
-      if (shown || this.game.role === 'dm') this.pulses.push({ x: item.x, y: item.y, size: item.size, start: performance.now() });
+      add(item.x, item.y, item.size, event.kind === 'tokens' ? perceived.get(id)!.level > 0 : exploration.isExplored(item.x, item.y));
     }
   }
 
@@ -494,21 +681,31 @@ export class MapView {
     };
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
+      // A second button or finger must not replace a drag in progress.
+      if (this.drag) return;
       canvas.setPointerCapture(e.pointerId);
+      this.hover(null, e);
       this.startDrag(e, pixel(e), cell(e));
       this.invalidate();
     });
     canvas.addEventListener('pointermove', (e) => {
-      if (!this.drag) return;
+      if (this.chain) {
+        this.chain.to = this.wallPoint(cell(e), e.altKey);
+        this.invalidate();
+      }
+      if (!this.drag) return this.hover(this.nameAt(cell(e)), e);
       this.moveDrag(e, pixel(e), cell(e));
       this.invalidate();
     });
-    canvas.addEventListener('pointerup', () => {
-      this.endDrag();
+    canvas.addEventListener('pointerleave', (e) => this.hover(null, e));
+    canvas.addEventListener('pointerup', (e) => {
+      this.endDrag(cell(e), e.altKey);
       this.invalidate();
     });
     canvas.addEventListener('pointercancel', () => {
+      if (this.drag?.kind === 'token') this.game.sendDrag(this.drag.id, null);
       this.drag = null;
+      this.stateDirty = this.mapDirty = true;
       this.invalidate();
     });
     canvas.addEventListener('wheel', (e) => {
@@ -517,56 +714,136 @@ export class MapView {
     }, { passive: false });
   }
 
+  private hover(name: string | null, e: MouseEvent) {
+    if (name === this.hovered) return;
+    this.hovered = name;
+    this.onHover(name, e.clientX, e.clientY);
+  }
+
   private startDrag(e: PointerEvent, [px, py]: Point, at: Point) {
-    const dm = this.game.role === 'dm';
+    const { game } = this;
+    const dm = game.role === 'dm';
     const pan = (click: (() => void) | null): Drag => ({ kind: 'pan', x: px, y: py, moved: false, click });
     if (e.button !== 0) {
-      this.drag = pan(null);
-    } else if (this.tool === 'draw' && this.game.role !== 'spectator') {
-      const stroke = crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36);
-      this.drag = { kind: 'draw', stroke };
-      this.annotate(stroke, at, dm ? 0xffd166 : 0x6ee7b7);
-    } else if (this.tool === 'wall' && dm) {
-      const from: Point = [Math.round(at[0]), Math.round(at[1])];
-      this.drag = { kind: 'wall', from, to: from };
-    } else {
-      const token = this.tokenAt(at);
-      if (token && this.game.canMove(token.id)) {
-        this.select(token.id, e.shiftKey);
-        this.drag = { kind: 'token', id: token.id, offset: [token.x - at[0], token.y - at[1]], path: [[token.x, token.y]], x: token.x, y: token.y };
-      } else {
-        if (token && this.game.campaign.grants.get(token.id)?.includes(this.game.seat) && this.game.role === 'player') this.onNotice('Movement locked');
-        this.drag = pan(dm ? () => this.clickMap(at, e.shiftKey) : null);
+      const { clientX, clientY } = e;
+      this.drag = pan(e.button === 2 ? () => this.rightClick(at, clientX, clientY) : null);
+      return;
+    }
+    switch (this.tool) {
+      case 'draw': {
+        const seat = game.campaign.seats.get(game.seat);
+        if (game.role === 'spectator') break;
+        if (seat?.muted) {
+          this.onNotice('The DM has turned off your drawing');
+          break;
+        }
+        const stroke = newId();
+        this.drag = { kind: 'draw', stroke, unsent: [...at], sentAt: 0 };
+        this.annotate(stroke, at, seat?.colour ?? 0xffd166);
+        return;
+      }
+      case 'measure': {
+        const from = this.snapPoint(at, 1, e.altKey);
+        this.drag = { kind: 'measure', from, to: from };
+        return;
+      }
+      case 'wall': {
+        if (!dm) break;
+        const to = this.wallPoint(at, e.altKey);
+        if (this.chain) this.addWall(to);
+        else this.chain = { from: to, to };
+        this.drag = { kind: 'wall', at: to };
+        return;
+      }
+      case 'token':
+      case 'object':
+      case 'light':
+      case 'arrival': {
+        if (!dm) break;
+        const what = this.tool;
+        this.drag = pan(() => this.onPlace(what, this.snapPoint(at, 1, e.altKey)));
+        return;
       }
     }
+
+    const token = this.tokenAt(at);
+    if (token && game.canMove(token.id)) {
+      if (e.shiftKey || !this.selection.has(token.id)) this.select(token.id, e.shiftKey);
+      this.previews.delete(token.id);
+      this.drag = { kind: 'token', id: token.id, offset: [token.x - at[0], token.y - at[1]], path: [[token.x, token.y]], x: token.x, y: token.y };
+      return;
+    }
+    if (token && game.role === 'player' && !game.campaign.playerMovement && game.campaign.grants.get(token.id)?.includes(game.seat)) this.onNotice('Movement locked');
+    if (dm) {
+      const hit = this.hitAt(at);
+      const click = () => this.clickMap(hit, e.shiftKey);
+      if (hit?.kind === 'objects' || hit?.kind === 'lights') {
+        const item = game.scene[hit.kind].get(hit.id)!;
+        this.drag = { kind: 'item', of: hit.kind, id: hit.id, offset: [item.x - at[0], item.y - at[1]], x: item.x, y: item.y, moved: false, click };
+        return;
+      }
+      if (e.shiftKey && !hit) {
+        this.drag = { kind: 'box', from: at, to: at };
+        return;
+      }
+      this.drag = pan(click);
+      return;
+    }
+    this.drag = pan(null);
   }
 
   private moveDrag(e: PointerEvent, [px, py]: Point, at: Point) {
     const d = this.drag!;
-    if (d.kind === 'pan') {
-      if (!d.moved && Math.hypot(px - d.x, py - d.y) < 4) return;
-      d.moved = true;
-      this.panBy(d.x - px, d.y - py);
-      d.x = px;
-      d.y = py;
-    } else if (d.kind === 'draw') {
-      const points = e.getCoalescedEvents?.().length ? this.coalesced(e) : at;
-      this.annotate(d.stroke, points, 0);
-    } else if (d.kind === 'wall') {
-      d.to = [Math.round(at[0]), Math.round(at[1])];
-    } else {
-      let x = at[0] + d.offset[0], y = at[1] + d.offset[1];
-      if (this.snap && !e.altKey) {
-        const size = this.game.scene.tokens.get(d.id)!.size;
-        const half = size % 2 ? 0.5 : 0;
-        x = Math.round(x - half) + half;
-        y = Math.round(y - half) + half;
+    switch (d.kind) {
+      case 'pan':
+        if (!d.moved && Math.hypot(px - d.x, py - d.y) < 4) return;
+        d.moved = true;
+        this.panBy(d.x - px, d.y - py);
+        d.x = px;
+        d.y = py;
+        return;
+      case 'draw': {
+        const points = e.getCoalescedEvents?.().length ? this.coalesced(e) : at;
+        this.annotate(d.stroke, points, 0);
+        d.unsent.push(...points);
+        const now = performance.now();
+        if (now - d.sentAt < STROKE_BATCH_MS) return;
+        d.sentAt = now;
+        this.game.sendStroke(d.stroke, rounded(d.unsent), false);
+        // The next batch starts where this one ended, so that a lost one leaves no gap.
+        d.unsent = d.unsent.slice(-2);
+        return;
       }
-      if (x === d.x && y === d.y) return;
-      d.x = x;
-      d.y = y;
-      const [lx, ly] = d.path.at(-1)!;
-      if (Math.hypot(x - lx, y - ly) >= 0.75) d.path.push([x, y]);
+      case 'wall':
+        return;
+      case 'measure':
+        d.to = this.snapPoint(at, 1, e.altKey);
+        return;
+      case 'box':
+        d.to = at;
+        return;
+      case 'item': {
+        const size = d.of === 'objects' ? this.game.scene.objects.get(d.id)?.size ?? 1 : 1;
+        const [x, y] = this.snapPoint([at[0] + d.offset[0], at[1] + d.offset[1]], size, e.altKey);
+        if (!d.moved && Math.hypot(x - d.x, y - d.y) < 0.15) return;
+        d.moved = true;
+        d.x = x;
+        d.y = y;
+        this.stateDirty = true;
+        if (d.of === 'objects') this.mapDirty = true;
+        return;
+      }
+      case 'token': {
+        const token = this.game.scene.tokens.get(d.id);
+        if (!token) return;
+        const [x, y] = this.snapPoint([at[0] + d.offset[0], at[1] + d.offset[1]], token.size, e.altKey);
+        if (x === d.x && y === d.y) return;
+        d.x = x;
+        d.y = y;
+        const [lx, ly] = d.path.at(-1)!;
+        if (Math.hypot(x - lx, y - ly) >= 0.75 && d.path.length < 900) d.path.push([x, y]);
+        this.game.sendDrag(d.id, [x, y]);
+      }
     }
   }
 
@@ -576,25 +853,40 @@ export class MapView {
     return e.getCoalescedEvents().flatMap((c) => [(c.clientX - r.left) * k + this.camera.x, (c.clientY - r.top) * k + this.camera.y]);
   }
 
-  private endDrag() {
+  private endDrag(at: Point, free: boolean) {
     const d = this.drag;
     this.drag = null;
     if (!d) return;
-    if (d.kind === 'pan') {
-      if (!d.moved) d.click?.();
-    } else if (d.kind === 'draw') {
-      this.annotate(d.stroke, [], 0, true);
-    } else if (d.kind === 'wall') {
-      const [x1, y1] = d.from, [x2, y2] = d.to;
-      if (x1 !== x2 || y1 !== y2) {
-        const id = `u${crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36)}`;
-        this.game.dmEvent({ type: 'wall.added', wall: { id, x1, y1, x2, y2, kind: 'wall', open: false, hidden: false } });
+    switch (d.kind) {
+      case 'pan':
+        if (!d.moved) d.click?.();
+        return;
+      case 'draw':
+        this.annotate(d.stroke, [], 0, true);
+        this.game.sendStroke(d.stroke, rounded(d.unsent), true);
+        return;
+      case 'wall': {
+        // Pressing, dragging and releasing draws a segment too.
+        const to = this.wallPoint(at, free);
+        if (Math.hypot(to[0] - d.at[0], to[1] - d.at[1]) > 0.3) this.addWall(to);
+        return;
       }
-    } else {
-      const [x, y] = d.path[0]!;
-      if (d.x === x && d.y === y) return;
-      const path = this.legalPath(d);
-      if (!path || !this.game.moveToken(d.id, path)) this.onNotice('A wall is in the way');
+      case 'measure':
+        return;
+      case 'box':
+        return this.selectBox(d.from, d.to);
+      case 'item':
+        this.stateDirty = this.mapDirty = true;
+        if (!d.moved) return d.click();
+        this.select(d.id, false);
+        return this.game.edit({ type: 'item.changed', kind: d.of, id: d.id, change: { x: d.x, y: d.y } });
+      case 'token': {
+        const [x, y] = d.path[0]!;
+        const path = d.x === x && d.y === y ? null : this.legalPath(d);
+        if (path && this.game.moveToken(d.id, path)) return;
+        this.game.sendDrag(d.id, null);
+        if (d.x !== x || d.y !== y) this.onNotice('A wall is in the way');
+      }
     }
   }
 
@@ -607,8 +899,63 @@ export class MapView {
   }
 
   private cancelTokenDrag(reason: string) {
+    if (this.drag?.kind === 'token') this.game.sendDrag(this.drag.id, null);
     this.drag = null;
     this.onNotice(reason);
+  }
+
+  // ---- Places and hits ----
+
+  /** Middle of the cells something of this size covers, kept on the map. */
+  private snapPoint([x, y]: Point, size: number, free: boolean): Point {
+    const { cols, rows, grid } = this.game.scene;
+    if (this.snap && grid.snap && !free) {
+      const half = Math.round(size) % 2 ? 0.5 : 0;
+      x = Math.round(x - half) + half;
+      y = Math.round(y - half) + half;
+    }
+    const keep = (v: number, cells: number) => {
+      const margin = Math.min(size, cells) / 2;
+      return Math.min(cells - margin, Math.max(margin, v));
+    };
+    return [keep(x, cols), keep(y, rows)];
+  }
+
+  /** Snaps to the end of another wall first, then to half cells. */
+  private wallPoint([x, y]: Point, free: boolean): Point {
+    if (free) return [x, y];
+    let best = WALL_SNAP_PIXELS * devicePixelRatio / this.camera.scale;
+    let at: Point | null = null;
+    const near = (px: number, py: number) => {
+      const d = Math.hypot(px - x, py - y);
+      if (d >= best) return;
+      best = d;
+      at = [px, py];
+    };
+    for (const w of this.game.scene.walls.values()) {
+      near(w.x1, w.y1);
+      near(w.x2, w.y2);
+    }
+    if (at) return at;
+    return this.game.scene.grid.snap ? [Math.round(x * 2) / 2, Math.round(y * 2) / 2] : [x, y];
+  }
+
+  /** Adds a segment from the last corner and goes on from there. */
+  private addWall(to: Point) {
+    if (!this.chain) return;
+    const [x1, y1] = this.chain.from, [x2, y2] = to;
+    // Clicking the same place again finishes the wall.
+    if (Math.hypot(x2 - x1, y2 - y1) < 0.05) {
+      this.chain = null;
+      return;
+    }
+    this.game.edit({ type: 'items.added', kind: 'walls', items: [{ id: newId(), x1, y1, x2, y2, kind: this.wallKind, open: false, hidden: false }] });
+    this.chain = { from: to, to };
+  }
+
+  kindOf(id: string): ItemKind | null {
+    const { scene } = this.game;
+    return (['tokens', 'objects', 'lights', 'walls'] as const).find((k) => scene[k].has(id)) ?? null;
   }
 
   private tokenAt([x, y]: Point): Token | undefined {
@@ -619,28 +966,99 @@ export class MapView {
     return hit;
   }
 
-  private select(id: string | null, add: boolean) {
+  private objectAt([x, y]: Point): MapObject | undefined {
+    let hit: MapObject | undefined;
+    for (const o of this.game.scene.objects.values()) if (Math.hypot(o.x - x, o.y - y) < o.size * 0.45) hit = o;
+    return hit;
+  }
+
+  /** What the DM can click on here. */
+  private hitAt(at: Point): Hit | null {
+    const [x, y] = at;
+    const { scene } = this.game;
+    const token = this.tokenAt(at);
+    if (token) return { kind: 'tokens', id: token.id };
+    for (const l of scene.lights.values()) if (!l.carrier && Math.hypot(l.x - x, l.y - y) < 0.35) return { kind: 'lights', id: l.id };
+    const object = this.objectAt(at);
+    if (object) return { kind: 'objects', id: object.id };
+    let best = 0.3;
+    let hit: Hit | null = null;
+    for (const w of scene.walls.values()) {
+      const dx = w.x2 - w.x1, dy = w.y2 - w.y1;
+      const t = Math.min(1, Math.max(0, ((x - w.x1) * dx + (y - w.y1) * dy) / (dx * dx + dy * dy || 1)));
+      // Doors are used all the time during play, so they win against the walls next to them.
+      const d = Math.hypot(w.x1 + dx * t - x, w.y1 + dy * t - y) - (w.kind === 'door' ? 0.15 : 0);
+      if (d >= best) continue;
+      best = d;
+      hit = { kind: 'walls', id: w.id };
+    }
+    return hit;
+  }
+
+  /** Name for the tooltip. Players learn nothing about what they cannot see. */
+  private nameAt(at: Point): string | null {
+    const token = this.tokenAt(at);
+    if (token) return token.name || null;
+    const object = this.objectAt(at);
+    if (!object) return null;
+    return this.game.role === 'dm' || (!object.hidden && this.game.exploration.isExplored(object.x, object.y)) ? object.name || null : null;
+  }
+
+  select(id: string | null, add: boolean) {
+    const had = !!id && this.selection.has(id);
     if (!add) this.selection.clear();
-    if (id) this.selection.add(id);
-    this.stateDirty = this.mapDirty = true;
+    if (id && add && had) this.selection.delete(id);
+    else if (id) this.selection.add(id);
+    this.invalidate();
     this.onUiChange();
   }
 
-  /** DM click on the map: switch a light, pick an object, or use a door. */
-  private clickMap([x, y]: Point, shift: boolean) {
+  private selectBox([x1, y1]: Point, [x2, y2]: Point) {
+    const inside = (x: number, y: number) => x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && y >= Math.min(y1, y2) && y <= Math.max(y1, y2);
+    const { tokens, objects, lights, walls } = this.game.scene;
+    for (const i of [...tokens.values(), ...objects.values()]) if (inside(i.x, i.y)) this.selection.add(i.id);
+    for (const l of lights.values()) if (!l.carrier && inside(l.x, l.y)) this.selection.add(l.id);
+    for (const w of walls.values()) if (inside(w.x1, w.y1) && inside(w.x2, w.y2)) this.selection.add(w.id);
+    this.onUiChange();
+  }
+
+  /** DM click: use a door, switch a light, or select. Shift only selects, so that a secret door can be revealed without opening it. */
+  private clickMap(hit: Hit | null, shift: boolean) {
     const { scene } = this.game;
-    for (const l of scene.lights.values()) {
-      if (!l.carrier && Math.hypot(l.x - x, l.y - y) < 0.35) return this.game.dmEvent({ type: 'light.toggled', id: l.id, on: !l.on });
+    if (hit?.kind === 'lights' && !shift) return this.game.edit({ type: 'light.toggled', id: hit.id, on: !scene.lights.get(hit.id)!.on });
+    if (hit?.kind === 'walls' && !shift) {
+      const w = scene.walls.get(hit.id)!;
+      if (w.kind === 'door') return this.game.edit({ type: 'door.toggled', id: w.id, open: !w.open });
+      hit = null;
     }
-    for (const o of scene.objects.values()) {
-      if (Math.hypot(o.x - x, o.y - y) < o.size * 0.45) return this.select(o.id, shift);
+    this.select(hit?.id ?? null, shift);
+  }
+
+  private rightClick(at: Point, x: number, y: number) {
+    if (this.chain) {
+      this.chain = null;
+      return;
     }
-    for (const w of scene.walls.values()) {
-      if (w.kind !== 'door' || Math.hypot((w.x1 + w.x2) / 2 - x, (w.y1 + w.y2) / 2 - y) > 0.5) continue;
-      // Shift selects a door, so that a secret one can be revealed without opening it.
-      if (shift) return this.select(w.id, true);
-      return this.game.dmEvent({ type: 'door.toggled', id: w.id, open: blocksMovement(w) });
-    }
-    this.select(null, shift);
+    if (this.game.role !== 'dm') return;
+    const hit = this.hitAt(at);
+    if (hit && !this.selection.has(hit.id)) this.select(hit.id, false);
+    this.onMenu(x, y, hit);
   }
 }
+
+/** Fits a picture into a square of the given size. */
+function show(s: Sprite, texture: Texture, size: number, rotation: number) {
+  s.texture = texture;
+  s.scale.set(size / Math.max(texture.width, texture.height));
+  s.rotation = (rotation * Math.PI) / 180;
+}
+
+/** A smooth circle. Pixi's own picks the number of corners for a radius in pixels, not cells. */
+function ring(g: Graphics, x: number, y: number, r: number): Graphics {
+  const points: number[] = [];
+  for (let i = 0; i < 48; i++) points.push(x + Math.cos((i * Math.PI) / 24) * r, y + Math.sin((i * Math.PI) / 24) * r);
+  return g.poly(points);
+}
+
+/** Hundredths of a cell are finer than a pixel, and half the message size. */
+const rounded = (points: readonly number[]) => points.slice(-1000).map((v) => Math.round(v * 100) / 100);

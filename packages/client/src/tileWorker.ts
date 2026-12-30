@@ -1,10 +1,25 @@
 /**
- * Stands in for the server: paints a map image once per scene, then cuts tiles from it, off the
- * main thread like real image decoding would be.
+ * Supplies map tiles without holding up the main thread: decodes those from the server, and
+ * paints a picture for scenes that have no image.
  */
+export interface FetchRequest {
+  type: 'fetch';
+  key: string;
+  url: string;
+}
+
+export interface TileResult {
+  key: string;
+  /** Null if it could not be loaded. */
+  bitmap: ImageBitmap | null;
+}
+
 export interface MapImageRequest {
   type: 'image';
-  size: number;
+  /** Pixels per cell. */
+  scale: number;
+  width: number;
+  height: number;
   cols: number;
   rows: number;
   walls: Float32Array;
@@ -27,18 +42,17 @@ const hash = (x: number, y: number) => {
 };
 
 // Kept in main memory, as decoded image files are. A GPU canvas would compete with the page for the GPU.
-const context = (size: number) => {
-  const c = new OffscreenCanvas(size, size).getContext('2d', { willReadFrequently: true })!;
+const context = (width: number, height: number) => {
+  const c = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })!;
   c.fillStyle = '#1c1a18';
-  c.fillRect(0, 0, size, size);
+  c.fillRect(0, 0, width, height);
   return c;
 };
 
 let image: OffscreenCanvasRenderingContext2D;
 
-function paint({ size, cols, rows, walls }: MapImageRequest) {
-  const c = (image = context(size));
-  const scale = size / Math.max(cols, rows);
+function paint({ scale, width, height, cols, rows, walls }: MapImageRequest) {
+  const c = (image = context(width, height));
   c.setTransform(scale, 0, 0, scale, 0, 0);
   for (let cy = 0; cy < rows; cy++) {
     for (let cx = 0; cx < cols; cx++) {
@@ -63,12 +77,24 @@ function paint({ size, cols, rows, walls }: MapImageRequest) {
   c.stroke();
 }
 
-self.onmessage = ({ data }: MessageEvent<MapImageRequest | TileRequest>) => {
+const answer = (result: TileResult) => (self as unknown as Worker).postMessage(result, result.bitmap ? [result.bitmap] : []);
+
+async function load({ key, url }: FetchRequest) {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`${response.status}`);
+    answer({ key, bitmap: await createImageBitmap(await response.blob()) });
+  } catch {
+    answer({ key, bitmap: null });
+  }
+}
+
+self.onmessage = ({ data }: MessageEvent<MapImageRequest | TileRequest | FetchRequest>) => {
   if (data.type === 'image') return paint(data);
+  if (data.type === 'fetch') return void load(data);
   const { key, x, y, span, size } = data;
-  const c = context(size);
+  const c = context(size, size);
   c.imageSmoothingQuality = 'medium';
   c.drawImage(image.canvas, x, y, span, span, 0, 0, size, size);
-  const bitmap = c.canvas.transferToImageBitmap();
-  (self as unknown as Worker).postMessage({ key, bitmap }, [bitmap]);
+  answer({ key, bitmap: c.canvas.transferToImageBitmap() });
 };

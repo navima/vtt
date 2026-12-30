@@ -1,0 +1,182 @@
+import { existsSync } from 'node:fs';
+import type { IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { Readable } from 'node:stream';
+import fastifyStatic from '@fastify/static';
+import fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import { WebSocketServer } from 'ws';
+import type { Membership } from '@vtt/shared';
+import { Assets, MAX_UPLOAD_BYTES } from './assets.ts';
+import { Rejection } from './commands.ts';
+import type { Login, Store } from './db.ts';
+import { Room } from './room.ts';
+
+export interface Options {
+  store: Store;
+  /** The built client. */
+  client?: string;
+  port: number;
+  host: string;
+  /** Address players use, when it differs from what the server sees. */
+  publicUrl?: string;
+  /** Where players on the network probably reach the server, for invite links. */
+  address?: string;
+}
+
+const MAX_MESSAGE_BYTES = 1024 * 1024;
+const HEARTBEAT_MS = 15_000;
+const COOKIE = 'vtt_';
+
+function cookies(request: IncomingMessage): Map<string, string> {
+  return new Map((request.headers.cookie ?? '').split(';').map((c) => {
+    const at = c.indexOf('=');
+    return [c.slice(0, at).trim(), c.slice(at + 1).trim()] as const;
+  }));
+}
+
+export async function startServer({ store, client, port, host, publicUrl, address }: Options) {
+  const rooms = new Map<string, Room>();
+  const assets = new Assets(store.directory);
+  await assets.prepare();
+
+  const app = fastify({ bodyLimit: MAX_UPLOAD_BYTES, logger: false });
+  // Uploads are streamed to disk instead of being collected in memory.
+  app.addContentTypeParser('application/octet-stream', (_request, payload, done) => done(null, payload));
+
+  const publicOrigin = publicUrl ? new URL(publicUrl).origin : null;
+  const secure = (r: IncomingMessage) => !!publicOrigin?.startsWith('https:') || r.headers['x-forwarded-proto'] === 'https';
+
+  /** Browsers always send Origin on WebSockets and POSTs, so other sites cannot act for a user. */
+  function sameOrigin(r: IncomingMessage): boolean {
+    const { origin } = r.headers;
+    if (!origin) return false;
+    if (origin === publicOrigin) return true;
+    try {
+      return new URL(origin).host === r.headers.host;
+    } catch {
+      return false;
+    }
+  }
+
+  function loginFor(r: IncomingMessage, campaign: string): Login | null {
+    const value = cookies(r).get(COOKIE + campaign);
+    const login = value ? store.login(value) : null;
+    return login?.campaign === campaign ? login : null;
+  }
+
+  function room(campaign: string): Room | null {
+    let r = rooms.get(campaign);
+    if (!r) {
+      const state = store.loadCampaign(campaign);
+      if (!state) return null;
+      rooms.set(campaign, (r = new Room(store, state, address)));
+    }
+    return r;
+  }
+
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer').header('X-Frame-Options', 'DENY');
+    if (request.method !== 'GET' && request.method !== 'HEAD' && !sameOrigin(request.raw)) return reply.code(403).send({ error: 'Wrong origin' });
+  });
+  app.setErrorHandler((error: Error & { statusCode?: number }, _request, reply) => {
+    if (error instanceof Rejection) return reply.code(400).send({ error: error.message });
+    const code = error.statusCode ?? 500;
+    if (code >= 500) console.error(error);
+    return reply.code(code).send({ error: code === 413 ? 'The file is too large' : code >= 500 ? 'The server could not do that' : error.message });
+  });
+
+  app.post('/api/join', { bodyLimit: 1024 }, async (request, reply) => {
+    const secret = (request.body as { secret?: unknown } | null)?.secret;
+    const joined = typeof secret === 'string' ? store.redeem(secret) : null;
+    if (!joined) return reply.code(404).send({ error: 'This link is no longer valid. Ask the DM for a new one.' });
+    const { campaign, cookie } = joined.login;
+    reply.header('Set-Cookie', `${COOKIE}${campaign}=${cookie}; Path=/; HttpOnly; SameSite=Strict; Expires=${new Date(joined.expires).toUTCString()}${secure(request.raw) ? '; Secure' : ''}`);
+    return { campaign };
+  });
+
+  app.get('/api/me', async (request, reply): Promise<Membership[]> => {
+    reply.header('Cache-Control', 'no-store');
+    const out: Membership[] = [];
+    for (const name of cookies(request.raw).keys()) {
+      if (!name.startsWith(COOKIE)) continue;
+      const login = loginFor(request.raw, name.slice(COOKIE.length));
+      const campaign = login && store.loadCampaign(login.campaign);
+      if (campaign) out.push({ campaign: campaign.id, name: campaign.name, role: campaign.seats.get(login.seat)!.role });
+    }
+    return out;
+  });
+
+  function requireDm(request: FastifyRequest, reply: FastifyReply): string | null {
+    const { campaign } = request.params as { campaign: string };
+    const login = loginFor(request.raw, campaign);
+    if (login && store.dmSeat(campaign) === login.seat) return campaign;
+    reply.code(403).send({ error: 'Only the DM can do that' });
+    return null;
+  }
+
+  app.get('/api/campaigns/:campaign/assets', async (request, reply) => {
+    const campaign = requireDm(request, reply);
+    if (!campaign) return reply;
+    return reply.header('Cache-Control', 'no-store').send(store.assets(campaign));
+  });
+
+  app.post('/api/campaigns/:campaign/assets', async (request, reply) => {
+    const campaign = requireDm(request, reply);
+    if (!campaign) return reply;
+    const query = request.query as Record<string, unknown>;
+    if (typeof (request.body as Readable | null)?.pipe !== 'function') return reply.code(415).send({ error: 'Send the file itself' });
+    if (query.kind !== 'map' && query.kind !== 'image') return reply.code(400).send({ error: 'Unknown kind of image' });
+    const image = await assets.add(request.body as Readable, query.kind, String(query.name ?? '').slice(0, 80));
+    store.saveAsset(campaign, image);
+    return image;
+  });
+
+  await app.register(fastifyStatic, {
+    root: assets.directory, prefix: '/assets/', index: false, immutable: true, maxAge: '1y', cacheControl: true, decorateReply: false,
+    // File names are unguessable hashes, but still only participants get to see them.
+    allowedPath: (_path, _root, request) =>
+      [...cookies(request.raw)].some(([name, value]) => name.startsWith(COOKIE) && store.login(value)),
+    setHeaders: (reply) => { reply.header('Cache-Control', 'private, max-age=31536000, immutable'); },
+  });
+  if (client && existsSync(client)) {
+    await app.register(fastifyStatic, {
+      root: client, prefix: '/', index: false,
+      setHeaders: (reply, path) => { reply.header('Cache-Control', /[\\/]app[\\/]/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache'); },
+    });
+    const page = (_: FastifyRequest, reply: FastifyReply) => reply.sendFile('index.html');
+    for (const path of ['/', '/join', '/c/:campaign', '/sandbox']) app.get(path, page);
+  }
+
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
+  app.server.on('upgrade', (request, socket, head) => {
+    const campaign = /^\/api\/campaigns\/([\w-]+)\/socket$/.exec(request.url ?? '')?.[1];
+    const refuse = (status: string) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    if (!campaign) return refuse('404 Not Found');
+    if (!sameOrigin(request)) return refuse('403 Forbidden');
+    const login = loginFor(request, campaign);
+    const target = login && room(campaign);
+    if (!target) return refuse('401 Unauthorized');
+    sockets.handleUpgrade(request, socket, head, (ws) => target.connect(ws, login.seat));
+  });
+  const heartbeat = setInterval(() => {
+    for (const [id, r] of rooms) {
+      r.heartbeat();
+      if (!r.empty) continue;
+      r.close();
+      rooms.delete(id);
+    }
+  }, HEARTBEAT_MS);
+
+  await app.listen({ port, host });
+  return {
+    port: (app.server.address() as AddressInfo).port,
+    async close() {
+      clearInterval(heartbeat);
+      for (const r of rooms.values()) r.close();
+      rooms.clear();
+      for (const ws of sockets.clients) ws.terminate();
+      await app.close();
+      store.close();
+    },
+  };
+}
