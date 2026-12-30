@@ -101,7 +101,18 @@ Worst p95 across three design-scale scenes (rooms, open field, field at night) a
 
 "Desktop" is the integrated GPU of a Ryzen 7 7700 with the CPU slowed four times by the browser. The display runs at 60 Hz on the laptop and 100 Hz on the desktop, which sets the lowest possible frame interval. The slowdown may not apply to the exploration worker, so that figure is optimistic.
 
-**The optimised version has not been measured on the reference laptop yet.** The mask budget is the least certain one to hold there. If it does not, the next step is a lower mask resolution.
+**Optimised version on the reference laptop.** These runs were started over SSH, one after another on mains power. Worst p95 across the design-scale scenes:
+
+| Metric | Budget | First version | Optimised, run 1 | Optimised, run 2 |
+|---|---|---|---|---|
+| Visibility polygon | 2 ms | 1.0 ms | **3.1 ms** | **5.5 ms** |
+| Door change on the main thread | 24 ms | 15.7 ms | 6.0 ms | 12.0 ms |
+| All polygons on scene load | 60 ms | 20.1 ms | 29.7 ms | 50.9 ms |
+| Explored areas shown after a change | 250 ms | not measured | 48.2 ms | 86.6 ms |
+| Light and vision masks on the GPU | 3 ms | **4.5 ms** | **3.2 ms** | 2.9 ms |
+
+- Frame intervals are left out: over SSH every version, including the first, shows about 33 ms, although the first version holds 60 fps when started at the laptop. **The optimised version's frame rate on the laptop is still to be measured there.**
+- The polygon p95 comes from scenes with only 10 samples, so it is their slowest sample. Medians were 0.4 to 0.8 ms. A likely cause is that the browser has not yet optimised code that now runs less often on the main thread; this is not confirmed.
 
 Also not yet measured: other browsers, real map images, and everything that involves the network.
 
