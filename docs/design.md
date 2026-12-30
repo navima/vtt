@@ -88,14 +88,16 @@ Automated benchmarks check the vision and frame budgets against a fixed scene at
 
 Worst p95 across three design-scale scenes (rooms, open field, field at night) at 1080p in Edge, 2026-12-30.
 
-| Metric | Budget | Reference laptop, first version | Desktop, first version | Desktop, optimised |
-|---|---|---|---|---|
-| Frame interval | 16 ms | **33.3 ms** | 10.2 ms | 10.1 ms |
-| Visibility polygon | 2 ms | **3.4 ms** | 1.6 ms | 1.2 ms |
-| Door change on the main thread | 24 ms | **26.7 ms** | 18.6 ms | 10.5 ms |
-| All polygons on scene load | 60 ms | 35.3 ms | 30.2 ms | 36.6 ms |
-| Explored areas shown after a change | 250 ms | not measured | not measured | 12.3 ms |
-| Light and vision masks on the GPU | 3 ms | **4.3 ms** | 2.1 ms | 1.7 ms |
+| Metric | Budget | Laptop, first version, run 1 | Laptop, first version, run 2 | Desktop, first version | Desktop, optimised |
+|---|---|---|---|---|---|
+| Frame interval | 16 ms | **33.3 ms** | 16.8 ms | 10.2 ms | 10.1 ms |
+| Visibility polygon | 2 ms | **3.4 ms** | 0.8 ms | 1.6 ms | 1.2 ms |
+| Door change on the main thread | 24 ms | **26.7 ms** | 12.5 ms | 18.6 ms | 10.5 ms |
+| All polygons on scene load | 60 ms | 35.3 ms | 22.7 ms | 30.2 ms | 36.6 ms |
+| Explored areas shown after a change | 250 ms | not measured | not measured | not measured | 12.3 ms |
+| Light and vision masks on the GPU | 3 ms | **4.3 ms** | **4.3 ms** | 2.1 ms | 1.7 ms |
+
+"Laptop" is the reference laptop. Both runs used the same code, so the difference comes from the machine's condition, such as power supply or other programs. The slower run counts, because players will not always have ideal conditions. A frame interval of 16.7 ms is the best a 60 Hz display allows.
 
 "Desktop" is the integrated GPU of a Ryzen 7 7700 with the CPU slowed four times by the browser. The display runs at 60 Hz on the laptop and 100 Hz on the desktop, which sets the lowest possible frame interval. The slowdown may not apply to the exploration worker, so that figure is optimistic.
 
