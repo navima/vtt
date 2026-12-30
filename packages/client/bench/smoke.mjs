@@ -20,7 +20,7 @@ try {
   page.on('console', (m) => ['error', 'warning'].includes(m.type()) && errors.push(m.text()));
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   await page.waitForFunction(() => window.view);
-  const settle = () => page.waitForFunction(() => view.tiles.loaded && !view.scheduled);
+  const settle = () => page.waitForFunction(() => view.tiles.loaded && !game.exploration.busy && !view.scheduled);
   const shot = async (name) => { await settle(); await page.screenshot({ path: `${out}/${name}.png` }); };
   const role = (name) => page.getByRole('button', { name, exact: true }).click();
   const centre = (x, y, s = 40) => page.evaluate(([x, y, s]) => view.centreOn(x, y, s), [x, y, s]);
@@ -116,8 +116,7 @@ try {
   await page.evaluate(() => {
     for (const l of game.scene.lights.values()) game.apply({ type: 'light.toggled', id: l.id, on: false });
     game.apply({ type: 'scene.ambient', ambient: 0 });
-    game.exploration.reset(0);
-    game.exploration.add(game.vision);
+    game.resetExploration(0);
   });
   await role('player');
   const [vx, vy] = await token('t1');

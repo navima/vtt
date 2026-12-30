@@ -86,6 +86,13 @@ let capacity = 0;
 let ax: Float64Array, ay: Float64Array, ex: Float64Array, ey: Float64Array, cr: Float64Array;
 let act: Int32Array, pos: Int32Array;
 let events: Float64Array;
+// Decoded from the sorted events: angle, and segment * 2 + (1 for an end)
+let eventKeys: Float64Array, eventIds: Int32Array;
+let sortedEvents: Float64Array, bucketOf: Uint16Array;
+const BUCKETS = 2048;
+const bucketStart = new Uint32Array(BUCKETS + 1);
+let segments = 0, eventCount = 0, active = 0;
+let keyScale = 1, idSpan = 1;
 let out = new Float64Array(1024);
 let outKeys = new Float64Array(512);
 
@@ -100,7 +107,88 @@ function reserve(n: number) {
   act = new Int32Array(capacity);
   pos = new Int32Array(capacity);
   events = new Float64Array(capacity * 2);
+  eventKeys = new Float64Array(capacity * 2);
+  eventIds = new Int32Array(capacity * 2);
+  sortedEvents = new Float64Array(capacity * 2);
+  bucketOf = new Uint16Array(capacity * 2);
 }
+
+/**
+ * Sorts by angle bucket, then by insertion within the nearly sorted result. Several times
+ * faster than the built-in sort, which used to take most of the sweep. Falls back to it when
+ * events crowd into few directions, where insertion would be slow.
+ */
+function sortEvents(count: number): Float64Array {
+  const toBucket = BUCKETS / (4 * keyScale * idSpan);
+  bucketStart.fill(0);
+  for (let i = 0; i < count; i++) {
+    const b = Math.floor(events[i]! * toBucket);
+    bucketOf[i] = b;
+    bucketStart[b + 1]!++;
+  }
+  for (let b = 0; b < BUCKETS; b++) {
+    if (bucketStart[b + 1]! > 64) return events.subarray(0, count).sort();
+    bucketStart[b + 1]! += bucketStart[b]!;
+  }
+  for (let i = 0; i < count; i++) sortedEvents[bucketStart[bucketOf[i]!]!++] = events[i]!;
+  for (let i = 1; i < count; i++) {
+    const v = sortedEvents[i]!;
+    let j = i - 1;
+    while (j >= 0 && sortedEvents[j]! > v) {
+      sortedEvents[j + 1] = sortedEvents[j]!;
+      j--;
+    }
+    sortedEvents[j + 1] = v;
+  }
+  return sortedEvents;
+}
+
+// These are module functions with plain arguments rather than closures: the engine boxes
+// fractional numbers that closures share, which made up a large part of the sweep's cost.
+
+/** Adds a segment given relative to the origin. */
+function add(x1: number, y1: number, x2: number, y2: number) {
+  let c = x1 * y2 - x2 * y1;
+  if (Math.abs(c) < 1e-12) return; // edge-on from here
+  if (c < 0) {
+    c = -c;
+    let t = x1; x1 = x2; x2 = t;
+    t = y1; y1 = y2; y2 = t;
+  }
+  const start = Math.floor(angleKey(x1, y1) * keyScale);
+  const end = Math.floor(angleKey(x2, y2) * keyScale);
+  if (start === end) return;
+  const n = segments++;
+  ax[n] = x1; ay[n] = y1;
+  ex[n] = x2 - x1; ey[n] = y2 - y1;
+  cr[n] = c;
+  pos[n] = -1;
+  if (start > end) {
+    pos[n] = active;
+    act[active++] = n;
+  }
+  events[eventCount++] = start * idSpan + n * 2;
+  events[eventCount++] = end * idSpan + n * 2 + 1;
+}
+
+function distance(s: number, mx: number, my: number): number {
+  const den = mx * ey[s]! - my * ex[s]!;
+  return den > 0 ? cr[s]! / den : Infinity;
+}
+
+function nearest(mx: number, my: number): number {
+  let best = -1, bestT = Infinity;
+  for (let i = 0; i < active; i++) {
+    const s = act[i]!;
+    const t = distance(s, mx, my);
+    if (t < bestT) { bestT = t; best = s; }
+  }
+  return best;
+}
+
+// Direction for an angle key, the inverse of angleKey up to length
+const directionX = (k: number) => (k < 2 ? 1 - k : k - 3);
+const directionY = (k: number) => (k < 1 ? k : k < 3 ? 2 - k : k - 4);
 
 /** Everything reachable in a straight line from (ox, oy), within a radius and the scene bounds. */
 export function computeVisibility(
@@ -120,37 +208,9 @@ export function computeVisibility(
   reserve(set.count + 4);
   let bits = 1;
   while (1 << bits < (set.count + 4) * 2) bits++;
-  const idSpan = 2 ** bits;
-  const keyScale = 2 ** (50 - bits);
-  const full = 4 * keyScale;
-
-  let n = 0;
-  let ev = 0;
-  let active = 0;
-
-  const add = (x1: number, y1: number, x2: number, y2: number) => {
-    let c = x1 * y2 - x2 * y1;
-    if (Math.abs(c) < 1e-12) return; // edge-on from here
-    if (c < 0) {
-      c = -c;
-      let t = x1; x1 = x2; x2 = t;
-      t = y1; y1 = y2; y2 = t;
-    }
-    const start = Math.floor(angleKey(x1, y1) * keyScale);
-    const end = Math.floor(angleKey(x2, y2) * keyScale);
-    if (start === end) return;
-    ax[n] = x1; ay[n] = y1;
-    ex[n] = x2 - x1; ey[n] = y2 - y1;
-    cr[n] = c;
-    pos[n] = -1;
-    if (start > end) {
-      pos[n] = active;
-      act[active++] = n;
-    }
-    events[ev++] = start * idSpan + n * 2;
-    events[ev++] = end * idSpan + n * 2 + 1;
-    n++;
-  };
+  idSpan = 2 ** bits;
+  keyScale = 2 ** (50 - bits);
+  segments = eventCount = active = 0;
 
   add(left, top, right, top);
   add(right, top, right, bottom);
@@ -180,53 +240,33 @@ export function computeVisibility(
     if (t0 < t1) add(x1 + dx * t0, y1 + dy * t0, x1 + dx * t1, y1 + dy * t1);
   }
 
-  const sorted = events.subarray(0, ev).sort();
+  const ev = eventCount;
+  const sorted = sortEvents(ev);
+  for (let i = 0; i < ev; i++) {
+    const key = Math.floor(sorted[i]! / idSpan);
+    eventKeys[i] = key;
+    eventIds[i] = sorted[i]! - key * idSpan;
+  }
   if (out.length < ev * 4) {
     out = new Float64Array(ev * 4);
     outKeys = new Float64Array(ev * 2);
   }
 
-  let mx = 0, my = 0;
-  const aim = (key: number) => {
-    let k = key / keyScale;
-    if (k >= 4) k -= 4;
-    if (k < 1) { mx = 1 - k; my = k; }
-    else if (k < 2) { mx = 1 - k; my = 2 - k; }
-    else if (k < 3) { mx = k - 3; my = 2 - k; }
-    else { mx = k - 3; my = k - 4; }
-  };
-  const distance = (s: number) => {
-    const den = mx * ey[s]! - my * ex[s]!;
-    return den > 0 ? cr[s]! / den : Infinity;
-  };
-  const scan = () => {
-    let best = -1, bestT = Infinity;
-    for (let i = 0; i < active; i++) {
-      const t = distance(act[i]!);
-      if (t < bestT) { bestT = t; best = act[i]!; }
-    }
-    return best;
-  };
-
-  const keyOf = (e: number) => Math.floor(e / idSpan);
-  const firstKey = keyOf(sorted[0]!);
-  aim((keyOf(sorted[ev - 1]!) + firstKey + full) / 2);
-  let near = scan();
+  const full = 4 * keyScale;
+  const firstKey = eventKeys[0]!;
+  let middle = (eventKeys[ev - 1]! + firstKey + full) / 2 / keyScale;
+  if (middle >= 4) middle -= 4;
+  let near = nearest(directionX(middle), directionY(middle));
   let count = 0;
 
   for (let i = 0; i < ev; ) {
-    const key = keyOf(sorted[i]!);
+    const key = eventKeys[i]!;
     const from = i;
-    let dx = 0, dy = 0;
-    while (i < ev && keyOf(sorted[i]!) === key) {
-      const id = sorted[i]! - key * idSpan;
-      const s = Math.floor(id / 2);
-      const isEnd = id % 2 === 1;
-      if (i === from) {
-        dx = ax[s]! + (isEnd ? ex[s]! : 0);
-        dy = ay[s]! + (isEnd ? ey[s]! : 0);
-      }
-      if (isEnd) {
+    let added = false;
+    for (; i < ev && eventKeys[i] === key; i++) {
+      const id = eventIds[i]!;
+      const s = id >> 1;
+      if (id & 1) {
         const p = pos[s]!;
         const last = act[--active]!;
         act[p] = last;
@@ -235,25 +275,35 @@ export function computeVisibility(
       } else {
         pos[s] = active;
         act[active++] = s;
+        added = true;
       }
-      i++;
     }
-    aim((key + (i < ev ? keyOf(sorted[i]!) : firstKey + full)) / 2);
+    const lost = near < 0 || pos[near]! < 0;
+    if (!lost && !added) continue;
+
+    // Between two events the nearest segment is constant, so compare halfway.
+    middle = (key + (i < ev ? eventKeys[i]! : firstKey + full)) / 2 / keyScale;
+    if (middle >= 4) middle -= 4;
+    const mx = directionX(middle), my = directionY(middle);
     let next = near;
-    if (near < 0 || pos[near]! < 0) {
-      next = scan();
+    if (lost) {
+      next = nearest(mx, my);
     } else {
-      let best = distance(near);
+      let best = distance(near, mx, my);
       for (let j = from; j < i; j++) {
-        const id = sorted[j]! - key * idSpan;
-        if (id % 2 === 1) continue;
-        const t = distance(id / 2);
-        if (t < best) { best = t; next = id / 2; }
+        const id = eventIds[j]!;
+        if (id & 1) continue;
+        const t = distance(id >> 1, mx, my);
+        if (t < best) { best = t; next = id >> 1; }
       }
     }
     if (next === near) continue;
+
+    const at = eventIds[from]! >> 1, isEnd = eventIds[from]! & 1;
+    const dx = ax[at]! + (isEnd ? ex[at]! : 0), dy = ay[at]! + (isEnd ? ey[at]! : 0);
     let px = NaN, py = NaN;
-    for (const s of [near, next]) {
+    for (let k = 0; k < 2; k++) {
+      const s = k === 0 ? near : next;
       if (s < 0) continue;
       const t = cr[s]! / (dx * ey[s]! - dy * ex[s]!);
       const x = ox + dx * t, y = oy + dy * t;
@@ -267,6 +317,40 @@ export function computeVisibility(
   }
 
   return { x: ox, y: oy, radius, count, points: out.slice(0, count * 2), keys: outKeys.slice(0, count) };
+}
+
+const NEAR = 1e-6;
+
+/**
+ * Whether any part of a wall lies in or on the polygon, ignoring its radius. If not, the wall
+ * is hidden from the origin, so adding, removing, opening or closing it changes nothing there.
+ * Errs on the side of true.
+ */
+export function polygonTouches(p: VisibilityPolygon, w: Wall): boolean {
+  const { points, count } = p;
+  const wx = w.x2 - w.x1, wy = w.y2 - w.y1;
+  const length2 = wx * wx + wy * wy;
+  const minX = Math.min(w.x1, w.x2) - NEAR, maxX = Math.max(w.x1, w.x2) + NEAR;
+  const minY = Math.min(w.y1, w.y2) - NEAR, maxY = Math.max(w.y1, w.y2) + NEAR;
+  if (p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY) return true;
+  let ax = points[count * 2 - 2]!, ay = points[count * 2 - 1]!;
+  let inside1 = false, inside2 = false;
+  for (let i = 0; i < count; i++) {
+    const bx = points[i * 2]!, by = points[i * 2 + 1]!;
+    if (ay > w.y1 !== by > w.y1 && w.x1 < ax + ((w.y1 - ay) / (by - ay)) * (bx - ax)) inside1 = !inside1;
+    if (ay > w.y2 !== by > w.y2 && w.x2 < ax + ((w.y2 - ay) / (by - ay)) * (bx - ax)) inside2 = !inside2;
+    if (Math.max(ax, bx) >= minX && Math.min(ax, bx) <= maxX && Math.max(ay, by) >= minY && Math.min(ay, by) <= maxY) {
+      // Boxes overlap: they touch unless one lies clearly on one side of the other.
+      const ex = bx - ax, ey = by - ay;
+      const a = wx * (ay - w.y1) - wy * (ax - w.x1), b = wx * (by - w.y1) - wy * (bx - w.x1);
+      const c = ex * (w.y1 - ay) - ey * (w.x1 - ax), d = ex * (w.y2 - ay) - ey * (w.x2 - ax);
+      const slackW = NEAR * Math.sqrt(length2), slackE = NEAR * Math.sqrt(ex * ex + ey * ey);
+      const apart = (a > slackW && b > slackW) || (a < -slackW && b < -slackW) || (c > slackE && d > slackE) || (c < -slackE && d < -slackE);
+      if (!apart) return true;
+    }
+    ax = bx; ay = by;
+  }
+  return inside1 || inside2;
 }
 
 export function polygonContains(p: VisibilityPolygon, x: number, y: number): boolean {

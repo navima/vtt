@@ -1,7 +1,8 @@
-import type { Exploration, VisibilityPolygon, Vision } from '@vtt/shared';
-import { BufferImageSource, Container, RenderTexture, type WebGLRenderer } from 'pixi.js';
+import type { ActiveLight, Viewer, VisibilityPolygon, Vision } from '@vtt/shared';
+import { BufferImageSource, Container, RenderTarget, RenderTexture, State, type WebGLRenderer } from 'pixi.js';
+import type { ExploredMap } from './explorationClient';
 import {
-  compositeShader, lightShader, positionMesh, quad, senseUniform, setPositions, viewerShader, type PositionMesh,
+  compositeShader, lightShader, plainViewerShader, positionMesh, quad, senseUniform, setPositions, viewerShader, type PositionMesh,
 } from './shaders';
 import type { Viewport } from './tiles';
 
@@ -11,6 +12,10 @@ const MASK_SCALE = 0.5;
 interface Fan {
   mesh: PositionMesh;
   polygon: VisibilityPolygon | null;
+}
+
+function onScreen(v: Viewport, { x, y }: VisibilityPolygon, reach: number): boolean {
+  return x + reach > v.x && y + reach > v.y && x - reach < v.x + v.width && y - reach < v.y + v.height;
 }
 
 function triangles(p: VisibilityPolygon): Float32Array {
@@ -29,16 +34,19 @@ export class FogRenderer {
   readonly scene = RenderTexture.create({ width: 1, height: 1 });
   private readonly light = RenderTexture.create({ width: 1, height: 1 });
   private readonly vision = RenderTexture.create({ width: 1, height: 1, scaleMode: 'linear' });
+  private readonly visionTarget = new RenderTarget({ colorTextures: [this.vision.source], depth: true });
   private readonly lightRoot = new Container();
   private readonly visionRoot = new Container();
   private readonly lightWorld = this.lightRoot.addChild(new Container());
   private readonly visionWorld = this.visionRoot.addChild(new Container());
   private readonly lights: Fan[] = [];
   private readonly viewers: Fan[] = [];
+  /** Viewers whose result at any pixel is the same, so each pixel needs only one of them. */
+  private readonly plainViewers: Fan[] = [];
+  private others: readonly Viewer[] = [];
   private explored = new BufferImageSource({ resource: new Uint8Array(4), width: 1, height: 1 });
-  private exploration: Exploration | null = null;
-  private exploredVersion = -1;
-  private ambient = 0;
+  private exploredMap: ExploredMap | null = null;
+  private current: Vision | null = null;
   readonly composite: PositionMesh;
 
   constructor(private readonly renderer: WebGLRenderer) {
@@ -49,49 +57,67 @@ export class FogRenderer {
     this.scene.resize(width, height);
     this.light.resize(Math.ceil(width * MASK_SCALE), Math.ceil(height * MASK_SCALE));
     this.vision.resize(Math.ceil(width * MASK_SCALE), Math.ceil(height * MASK_SCALE));
+    this.visionTarget.resize(this.vision.source.width, this.vision.source.height, 1);
     setPositions(this.composite, quad(width, height));
     this.composite.shader!.resources.view.uniforms.uScreen.set([width, height]);
   }
 
   setVision(v: Vision) {
-    this.ambient = v.ambient / 2;
+    this.current = v;
     this.sync(this.lights, this.lightWorld, v.lights, lightShader, (shader, l) => {
       const u = shader.resources.light.uniforms;
       u.uOrigin.set([l.polygon.x, l.polygon.y]);
       u.uRadii.set([l.bright, l.low]);
     });
-    this.sync(this.viewers, this.visionWorld, v.viewers, () => viewerShader(this.light.source), (shader, w) => {
+    // Without darkvision, viewers with unlimited sight and the same base sense see any pixel
+    // alike. Darkvision is then added separately, only as far as it reaches.
+    const simple = v.viewers.filter((w) => w.polygon.radius === Infinity);
+    const plain = simple.filter((w) => v.ambient === 2 || w.base.every((l, i) => l === simple[0]!.base[i]));
+    this.others = v.viewers.filter((w) => !plain.includes(w) || (v.ambient < 2 && w.darkRadius > 0));
+    const reach = (w: Viewer) => (plain.includes(w) ? w.darkRadius : w.polygon.radius);
+    this.sync(this.plainViewers, this.visionWorld, plain, () => plainViewerShader(this.light.source), (shader, w) => {
+      shader.resources.viewer.uniforms.uBase.set(senseUniform(w.base));
+    }, true);
+    this.sync(this.viewers, this.visionWorld, this.others, () => viewerShader(this.light.source), (shader, w) => {
       const u = shader.resources.viewer.uniforms;
       u.uOrigin.set([w.polygon.x, w.polygon.y]);
-      u.uRadii.set([Math.min(w.polygon.radius, 1e6), Math.min(w.darkRadius, 1e6)]);
+      u.uRadii.set([Math.min(reach(w), 1e6), Math.min(w.darkRadius, 1e6)]);
       u.uBase.set(senseUniform(w.base));
       u.uDark.set(senseUniform(w.dark));
     });
   }
 
-  setExploration(e: Exploration) {
-    if (this.exploration !== e) {
-      this.exploration = e;
-      const old = this.explored;
-      this.explored = new BufferImageSource({
-        resource: e.data, width: e.width, height: e.height, format: 'r8unorm', alphaMode: 'no-premultiply-alpha', scaleMode: 'linear',
-      });
-      this.composite.shader!.resources.uExplored = this.explored;
-      old.destroy();
-      this.exploredVersion = e.version;
-    } else if (this.exploredVersion !== e.version) {
-      this.exploredVersion = e.version;
+  setExplored(map: ExploredMap) {
+    const old = this.exploredMap;
+    if (old === map) return;
+    this.exploredMap = map;
+    if (old?.width === map.width && old.height === map.height) {
+      this.explored.resource = map.data;
       this.explored.update();
+      return;
     }
+    const texture = this.explored;
+    this.explored = new BufferImageSource({
+      resource: map.data, width: map.width, height: map.height, format: 'r8unorm', alphaMode: 'no-premultiply-alpha', scaleMode: 'linear',
+    });
+    this.composite.shader!.resources.uExplored = this.explored;
+    texture.destroy();
   }
 
   renderMasks(view: Viewport) {
+    const v = this.current!;
+    // A light matters only if it reaches the screen and can exceed the ambient level.
+    this.cull(this.lights, v.lights, (l: ActiveLight) => {
+      const reach = v.ambient === 2 ? 0 : v.ambient === 1 ? l.bright : l.low;
+      return reach > 0 && onScreen(view, l.polygon, reach);
+    });
+    this.cull(this.viewers, this.others, (w) => onScreen(view, w.polygon, w.polygon.radius));
     for (const world of [this.lightWorld, this.visionWorld]) {
       world.scale.set(view.scale * MASK_SCALE);
       world.position.set(-view.x * view.scale * MASK_SCALE, -view.y * view.scale * MASK_SCALE);
     }
-    this.renderer.render({ container: this.lightRoot, target: this.light, clear: true, clearColor: [this.ambient, 0, 0, 1] });
-    this.renderer.render({ container: this.visionRoot, target: this.vision, clear: true, clearColor: [0, 0, 0, 1] });
+    this.renderer.render({ container: this.lightRoot, target: this.light, clear: true, clearColor: [v.ambient / 2, 0, 0, 1] });
+    this.renderer.render({ container: this.visionRoot, target: this.visionTarget, clear: true, clearColor: [0, 0, 0, 1] });
   }
 
   setView(view: Viewport, cols: number, rows: number, strength: number) {
@@ -101,18 +127,28 @@ export class FogRenderer {
     u.uFog = strength;
   }
 
+  private cull<T>(fans: Fan[], items: readonly T[], needed: (item: T) => boolean) {
+    fans.forEach((fan, i) => (fan.mesh.visible = i < items.length && needed(items[i]!)));
+  }
+
   private sync<T extends { polygon: VisibilityPolygon }>(
     fans: Fan[], parent: Container, items: readonly T[], create: () => PositionMesh['shader'], update: (shader: any, item: T) => void,
+    drawOnce = false,
   ) {
     while (fans.length < items.length) {
       const mesh = positionMesh(create()!);
+      if (drawOnce) {
+        // All lie at the same depth, so a pixel that is already covered fails the test.
+        mesh.state = State.for2d();
+        mesh.state.depthTest = true;
+        mesh.state.depthMask = true;
+      }
       mesh.blendMode = 'max';
       parent.addChild(mesh);
       fans.push({ mesh, polygon: null });
     }
     fans.forEach((fan, i) => {
       const item = items[i];
-      fan.mesh.visible = !!item;
       if (!item) return;
       if (fan.polygon !== item.polygon) {
         setPositions(fan.mesh, triangles(item.polygon));

@@ -34,7 +34,7 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
     game.setRole('player');
     const middle = Math.floor(size / 20) * 10 + 5;
     view.centreOn(middle, middle, 40);
-    for (let i = 0; i < 300 && !(i > 10 && view.tiles.loaded); i++) await nextFrame();
+    for (let i = 0; i < 300 && !(i > 10 && view.tiles.loaded && !game.exploration.busy); i++) await nextFrame();
     perf.clear();
     perf.record('scene load', load);
     perf.record('all polygons', loadPolygons);
@@ -50,6 +50,8 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
         view.invalidate();
       }
       for (let i = 0; i < 4; i++) await nextFrame();
+      // Background work must not leak into the next phase.
+      for (let i = 0; i < 300 && game.exploration.busy; i++) await nextFrame();
       const since = (k: string) => summarize(perf.values(k).slice(marks[k]! + 1));
       phases.push({ scene: id, phase, interval: since('frame interval'), cpu: since('frame cpu'), gpu: since('gpu frame') });
     };
@@ -116,8 +118,9 @@ export async function runBenchmark(game: Game, view: MapView, perf: Perf, gpuNam
       // 16 ms budget, plus timer jitter on a 60 Hz display whose frames are 16.7 ms apart
       { name: 'Frame interval, worst phase', budget: 17.5, measured: worstPhase, samples: phases.length * FRAMES, pass: worstPhase <= 17.5 },
       worst('One visibility polygon', 2, (id) => timings[id]!['polygon']),
-      worst('Door change: vision, exploration and tokens', 24, (id) => timings[id]!['event door.toggled']),
+      worst('Door change on the main thread', 24, (id) => timings[id]!['event door.toggled']),
       worst('All polygons on scene load', 60, (id) => timings[id]!['all polygons']),
+      worst('Exploration shown after a change', 250, (id) => timings[id]!['exploration delay']),
       worst('GPU light and vision masks', 3, (id) => timings[id]!['gpu masks']),
     ],
   };

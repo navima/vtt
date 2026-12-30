@@ -80,6 +80,20 @@ describe('visibility', () => {
     }
   });
 
+  it('sorts correctly when many walls lie in one direction', () => {
+    const rnd = random(13);
+    const walls = byId(Array.from({ length: 400 }, (_, i) => {
+      const x = 15 + rnd() * 4, y = 10 + rnd() * 0.02;
+      return wall(`${i}`, x, y, x + 0.01, y + 0.001 + rnd() * 0.01);
+    }));
+    const poly = computeVisibility(buildSegments(walls), 1, 10, Infinity, 20, 20);
+    for (let i = 0; i < 2000; i++) {
+      const x = 15 + rnd() * 5, y = 10 + (rnd() - 0.25) * 0.05;
+      const open = reference(walls.values(), 1, 10, x, y);
+      if (open !== null) expect(polygonContains(poly, x, y)).toBe(open);
+    }
+  });
+
   it('has no gaps where walls touch', () => {
     const box = [wall('a', 5, 5, 10, 5), wall('b', 10, 5, 10, 10), wall('c', 10, 10, 5, 10), wall('d', 5, 10, 5, 5)];
     const poly = computeVisibility(buildSegments(byId(box)), 7.5, 7.5, Infinity, 20, 20);
@@ -174,6 +188,27 @@ describe('incremental updates', () => {
       expect(got.viewers).toEqual(want.viewers);
       expect(got.lights).toEqual(want.lights);
     }
+  });
+
+  it('skips tokens that cannot see a changed door', () => {
+    let polygons = 0;
+    const engine = new VisionEngine(() => polygons++);
+    const s = scene({
+      tokens: [token('a', 5, 5), token('b', 5, 15)],
+      walls: [wall('w1', 0, 10, 9, 10), wall('w2', 10, 10, 20, 10), wall('w3', 0, 3, 20, 3), wall('d', 9, 10, 10, 10, { kind: 'door' }), wall('e', 9, 1, 10, 1, { kind: 'door' })],
+    });
+    engine.update(s, 'dnd5e');
+    const count = (id: string, open: boolean, from: SceneState) => {
+      polygons = 0;
+      const next = applyEvent(from, { type: 'door.toggled', id, open });
+      engine.update(next, 'dnd5e');
+      return [next, polygons] as const;
+    };
+    const [opened, both] = count('d', true, s);
+    expect(both).toBe(2);
+    expect(count('d', false, opened)[1]).toBe(2);
+    // w3 lies in front of e, so nobody can see that door
+    expect(count('e', true, s)[1]).toBe(0);
   });
 
   it('recomputes only the token that moved', () => {

@@ -1,6 +1,6 @@
 # Virtual Tabletop: Design Document
 
-Status: agreed, version 1.1, 2026-12-30. Milestone 1 is built; section 3 has its first measurements.
+Status: agreed, version 1.2, 2026-12-30. Milestone 1 is built; section 3 has its first measurements.
 
 ## 1. Summary
 
@@ -65,7 +65,7 @@ R4 and R7 are read together as follows: while player movement is on, a player ma
 
 ## 3. Performance budgets
 
-Reference client: a five-year-old laptop with integrated graphics at 1080p. Latency figures assume a 50 ms round trip between each client and the server.
+Reference client: a laptop with Intel UHD Graphics 620 at 1080p, the slowest machine that has to be supported. Latency figures assume a 50 ms round trip between each client and the server.
 
 | Metric | Budget |
 |---|---|
@@ -74,7 +74,8 @@ Reference client: a five-year-old laptop with integrated graphics at 1080p. Late
 | Committed DM action visible on other clients | 100 ms at p95 |
 | Live drag movement visible on other clients | 200 ms at p95 |
 | Visibility polygon for one viewer or light | 2 ms at p95 |
-| Door change affecting 8 viewers and 8 lights | 24 ms at p95 |
+| Door change affecting 8 viewers and 8 lights, on the main thread | 24 ms at p95 |
+| Explored areas shown after a change | 250 ms at p95 |
 | All viewers and lights, on scene load | 60 ms at p95 |
 | GPU time to redraw light and vision masks | 3 ms at p95 |
 | Joining a scene until interactive, 20 Mbps connection | 3 s |
@@ -85,17 +86,22 @@ Automated benchmarks check the vision and frame budgets against a fixed scene at
 
 ### Milestone 1 measurements
 
-Worst p95 across three design-scale scenes (rooms, open field, field at night) at 1080p in Edge, 2026-12-30. The machine has a Ryzen 7 7700. The second column uses its integrated GPU and a CPU slowed four times by the browser, as an approximation of the reference laptop.
+Worst p95 across three design-scale scenes (rooms, open field, field at night) at 1080p in Edge, 2026-12-30.
 
-| Metric | Budget | RX 6750 XT | Integrated GPU, CPU 4x slower |
-|---|---|---|---|
-| Frame interval (100 Hz display) | 16 ms | 10.3 ms | 10.2 ms |
-| Visibility polygon | 2 ms | 0.5 ms | 1.6 ms |
-| Door change, including exploration and token visibility | 24 ms | 5.0 ms | 18.6 ms |
-| All polygons on scene load | 60 ms | 7.8 ms | 30.2 ms |
-| Light and vision masks on the GPU | 3 ms | 0.6 ms | 2.1 ms |
+| Metric | Budget | Reference laptop, first version | Desktop, first version | Desktop, optimised |
+|---|---|---|---|---|
+| Frame interval | 16 ms | **33.3 ms** | 10.2 ms | 10.1 ms |
+| Visibility polygon | 2 ms | **3.4 ms** | 1.6 ms | 1.2 ms |
+| Door change on the main thread | 24 ms | **26.7 ms** | 18.6 ms | 10.5 ms |
+| All polygons on scene load | 60 ms | 35.3 ms | 30.2 ms | 36.6 ms |
+| Explored areas shown after a change | 250 ms | not measured | not measured | 12.3 ms |
+| Light and vision masks on the GPU | 3 ms | **4.3 ms** | 2.1 ms | 1.7 ms |
 
-Not yet measured: real reference hardware, other browsers, real map images, and everything that involves the network.
+"Desktop" is the integrated GPU of a Ryzen 7 7700 with the CPU slowed four times by the browser. The display runs at 60 Hz on the laptop and 100 Hz on the desktop, which sets the lowest possible frame interval. The slowdown may not apply to the exploration worker, so that figure is optimistic.
+
+**The optimised version has not been measured on the reference laptop yet.** The mask budget is the least certain one to hold there. If it does not, the next step is a lower mask resolution.
+
+Also not yet measured: other browsers, real map images, and everything that involves the network.
 
 ## 4. Architecture
 
@@ -277,13 +283,13 @@ Viewers and lights use the same algorithm, because both ask which points are rea
 2. A bounding-box check picks the walls within the radius. At this scale a plain scan is fast enough without a spatial index.
 3. An angular sweep over their endpoints produces a visibility polygon in O(n log n).
 
-Polygons are cached per origin. A token that both sees and carries a light needs only one polygon, clipped to each radius. A wall or door change recomputes only the origins whose radius reaches it. Changing the ambient level or switching a light needs no new polygons unless that light has none cached. Changing the rule set needs none at all, only new masks.
+Polygons are cached per origin. A token that both sees and carries a light needs only one polygon, clipped to each radius. A wall or door change recomputes only the origins that can see it: if no part of it lies in or on an origin's old polygon, nothing changes there. Changing the ambient level or switching a light needs no new polygons unless that light has none cached. Changing the rule set needs none at all, only new masks.
 
 The sweep orders endpoints by an angle substitute built from basic arithmetic rather than trigonometric functions, whose results can differ between JavaScript engines. This keeps server and client results aligned.
 
 ### Combining light and vision
 
-The GPU combines the polygons in two passes at half the screen resolution. They run when vision, lighting or the camera changes. Covering only the screen, instead of the whole map, keeps edges sharp at every zoom level and memory use independent of map size:
+The GPU combines the polygons in two passes at half the screen resolution. They run when vision, lighting or the camera changes. Lights that are off-screen or no brighter than the ambient level are skipped, and viewers with identical senses shade each pixel only once. Covering only the screen, instead of the whole map, keeps edges sharp at every zoom level and memory use independent of map size:
 
 1. **Light mask.** Clear to the ambient level, then draw each active light's polygon, keeping the highest value per pixel.
 2. **Vision mask.** Draw each viewer's polygon. For each pixel, read the light mask, apply that viewer's senses through the rule-set table and keep the highest result. A second channel records the level without darkvision, which tells the final shader where to remove colour.
@@ -298,7 +304,7 @@ For a committed move of a viewer or light-carrying token, visibility is sampled 
 
 Server and client both do this with the same shared code, so no fog data is sent during play. The bitmap travels only in snapshots.
 
-A long move can need dozens of samples, which would not fit in one frame. The client therefore computes the destination first and works through the path in small slices over the following frames. Each queued sample uses the walls and lights as they were when the move was committed, so a door closing in the meantime does not change the result.
+A long move can need dozens of samples, which would not fit in one frame. The client therefore records exploration in a web worker, which follows the same events and returns the updated bitmap. The destination comes first and the path follows in slices. Each queued sample uses the walls and lights as they were when the move was committed, so a door closing in the meantime does not change the result.
 
 The DM can reset exploration or reveal a whole scene. There is no manual fog brush.
 
@@ -474,7 +480,7 @@ M1 comes first because line of sight with lighting on weak hardware is the main 
 
 | Risk | Mitigation |
 |---|---|
-| Vision is too slow with many walls and lights | Prove it in M1; move the sweep to a web worker if needed |
+| Vision is too slow with many walls and lights | Prove it on the reference laptop in M1; move the sweep to the exploration worker if needed |
 | Party vision looks confusing when characters have different darkvision | Test with real scenes in M1; consider a per-player vision preview later |
 | Drawing walls by hand is tedious | Chained segments and endpoint snapping in M4; consider importing map formats that include walls |
 | Client state drifts from the server | Shared reducer, plus a periodic state checksum that triggers a new snapshot on mismatch |

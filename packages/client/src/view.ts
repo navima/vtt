@@ -34,7 +34,6 @@ type Drag =
 const FADE_MS = 5000;
 const STROKE_TIMEOUT_MS = 2000;
 const PULSE_MS = 1200;
-const EXPLORE_BUDGET_MS = 3;
 
 export class MapView {
   tool: Tool = 'select';
@@ -79,6 +78,7 @@ export class MapView {
   private cameraDirty = true;
   private drawnWalls: unknown = null;
   private drawnRole: unknown = null;
+  private drawnLines: readonly Wall[] = [];
   private lastFrame = 0;
   private frameNumber = 0;
 
@@ -100,6 +100,7 @@ export class MapView {
       this.invalidate();
       this.onUiChange();
     });
+    game.exploration.onUpdate = () => this.invalidate();
     this.listen(renderer.canvas as HTMLCanvasElement);
   }
 
@@ -217,20 +218,19 @@ export class MapView {
     this.gpu.poll();
 
     if (this.drag?.kind === 'token' && !game.canMove(this.drag.id)) this.cancelTokenDrag('Movement locked');
-    if (game.exploration.pending) perf.measure('path exploration', () => game.exploration.process(EXPLORE_BUDGET_MS));
 
     const view = this.viewport;
-    let animating = this.stepPreviews(interval) || game.exploration.pending > 0;
+    let animating = this.stepPreviews(interval);
     const visionChanged = this.stateDirty;
     if (this.stateDirty) {
       perf.measure('sync', () => this.syncState());
       this.stateDirty = false;
     }
-    this.fog.setExploration(game.exploration);
+    this.fog.setExplored(game.exploration.map);
     this.positionTokens(view);
     animating = this.drawEffects(performance.now()) || animating;
 
-    this.tiles.update(view);
+    const tilesChanged = this.tiles.update(view);
     if (!this.tiles.loaded) animating = true;
     for (const w of [this.mapWorld, this.world]) {
       w.scale.set(view.scale);
@@ -240,13 +240,15 @@ export class MapView {
     const strength = game.role === 'dm' ? (this.dmFog ? 0.55 : 0) : 1;
     this.fog.setView(view, game.scene.cols, game.scene.rows, strength);
 
+    const drawMap = visionChanged || this.cameraDirty || tilesChanged;
     const drawMasks = visionChanged || this.cameraDirty;
     this.cameraDirty = false;
     // Timer queries cannot nest, so frames alternate between timing the masks and timing everything.
     const whole = this.frameNumber % 2 === 0;
     this.gpu.time('gpu frame', whole, () => {
       if (drawMasks) this.gpu.time('gpu masks', !whole, () => this.fog.renderMasks(view));
-      this.renderer.render({ container: this.sceneRoot, target: this.fog.scene, clear: true, clearColor: [0.05, 0.05, 0.06, 1] });
+      // Tokens, drawings and fog lie above the map picture, so it can often be reused.
+      if (drawMap) this.renderer.render({ container: this.sceneRoot, target: this.fog.scene, clear: true, clearColor: [0.05, 0.05, 0.06, 1] });
       this.renderer.render({ container: this.screenRoot, clear: true });
     });
 
@@ -340,22 +342,27 @@ export class MapView {
 
   private drawWalls(walls: Iterable<Wall>, dm: boolean) {
     const { doors, dmWalls } = this;
+    const lines: Wall[] = [];
     doors.clear();
-    dmWalls.clear();
-    const lines = { solid: [] as Wall[], window: [] as Wall[], secret: [] as Wall[] };
     for (const w of walls) {
       if (w.kind === 'door' && !w.hidden) {
         doors.moveTo(w.x1, w.y1);
         if (w.open) doors.lineTo(w.x1 + (w.y2 - w.y1) * 0.8, w.y1 - (w.x2 - w.x1) * 0.8);
         else doors.lineTo(w.x2, w.y2);
-      } else if (dm) {
-        lines[w.kind === 'window' ? 'window' : w.kind === 'door' ? 'secret' : 'solid'].push(w);
+      } else {
+        lines.push(w);
       }
     }
     doors.stroke({ width: 0.2, color: 0xb9793a });
-    for (const [kind, color] of [['solid', 0xff5a5a], ['window', 0x5ac8ff], ['secret', 0xd77bff]] as const) {
-      for (const w of lines[kind]) dmWalls.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2);
-      if (lines[kind].length) dmWalls.stroke({ width: 0.07, color });
+
+    // There can be a thousand of these, so leave them alone when only a door has changed.
+    if (!dm || (lines.length === this.drawnLines.length && lines.every((w, i) => w === this.drawnLines[i]))) return;
+    this.drawnLines = lines;
+    dmWalls.clear();
+    for (const [kind, color] of [['wall', 0xff5a5a], ['window', 0x5ac8ff], ['door', 0xd77bff]] as const) {
+      const some = lines.filter((w) => w.kind === kind);
+      for (const w of some) dmWalls.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2);
+      if (some.length) dmWalls.stroke({ width: 0.07, color });
     }
   }
 

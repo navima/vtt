@@ -115,7 +115,7 @@
 
   const roles: Role[] = ['dm', 'player', 'spectator'];
   const tools: [Tool, string][] = [['select', 'Move (V)'], ['draw', 'Draw (D)'], ['wall', 'Wall (W)']];
-  const shown = ['frame interval', 'frame cpu', 'gpu frame', 'gpu masks', 'polygon', 'vision update', 'exploration', 'path exploration', 'token visibility', 'sync'];
+  const shown = ['frame interval', 'frame cpu', 'gpu frame', 'gpu masks', 'polygon', 'vision update', 'token visibility', 'exploration (worker)', 'exploration delay', 'sync'];
   const ms = (v: number | undefined) => (v === undefined || Number.isNaN(v) ? '–' : v.toFixed(2));
   const dm = $derived(ui.role === 'dm');
 </script>

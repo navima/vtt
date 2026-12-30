@@ -1,7 +1,8 @@
 import {
-  Exploration, TEST_SCENES, VisionEngine, applyEvent, canMoveToken, createTestScene, effectiveRuleSet, pathBlocked, perceivedToken,
+  TEST_SCENES, VisionEngine, applyEvent, canMoveToken, createTestScene, effectiveRuleSet, pathBlocked, perceivedToken,
   type CampaignState, type Level, type Perceived, type Point, type Role, type RuleSet, type SceneEvent, type SceneState, type Vision,
 } from '@vtt/shared';
+import { ExplorationClient } from './explorationClient';
 import type { Perf } from './perf';
 
 /**
@@ -14,14 +15,14 @@ export class Game {
   campaign: CampaignState;
   scene!: SceneState;
   vision!: Vision;
-  exploration!: Exploration;
+  readonly exploration: ExplorationClient;
   perceived = new Map<string, Perceived>();
   private scenes = new Map<string, SceneState>();
-  private explorations = new Map<string, Exploration>();
   private engine: VisionEngine;
   private listeners = new Set<(event?: SceneEvent) => void>();
 
   constructor(private readonly perf: Perf, firstScene: string) {
+    this.exploration = new ExplorationClient(perf);
     this.engine = new VisionEngine((ms) => perf.record('polygon', ms));
     this.campaign = {
       activeScene: firstScene,
@@ -39,11 +40,9 @@ export class Game {
   openScene(id: string) {
     let scene = this.scenes.get(id);
     if (!scene) this.scenes.set(id, (scene = createTestScene(TEST_SCENES.find((s) => s.id === id)!)));
-    let exploration = this.explorations.get(id);
-    if (!exploration) this.explorations.set(id, (exploration = new Exploration(scene.cols, scene.rows)));
     this.campaign = { ...this.campaign, activeScene: id };
-    this.exploration = exploration;
     this.scene = scene;
+    this.exploration.open(scene, this.rules);
     this.perf.measure('scene load', () => this.refresh());
     this.notify();
   }
@@ -55,7 +54,10 @@ export class Game {
 
   setCampaign(change: Partial<Pick<CampaignState, 'ruleSet' | 'playerMovement'>>) {
     this.campaign = { ...this.campaign, ...change };
-    this.refresh(this.vision);
+    if (change.ruleSet) {
+      this.exploration.setRules(this.rules);
+      this.refresh();
+    }
     this.notify();
   }
 
@@ -86,23 +88,21 @@ export class Game {
   resetExploration(value: 0 | 255) {
     if (this.role !== 'dm') return;
     this.exploration.reset(value);
-    this.exploration.add(this.vision);
-    this.notify();
   }
 
   apply(event: SceneEvent) {
-    const before = this.vision;
     this.scene = applyEvent(this.scene, event);
     this.scenes.set(this.scene.id, this.scene);
-    this.perf.measure(`event ${event.type}`, () => this.refresh(before));
-    if (event.type === 'token.moved') this.exploration.queuePath(this.vision, event.id, event.path);
+    this.perf.measure(`event ${event.type}`, () => {
+      this.exploration.apply(event, this.rules);
+      this.refresh();
+    });
     this.notify(event);
   }
 
-  private refresh(before?: Vision) {
+  private refresh() {
     const { perf } = this;
     this.vision = perf.measure('vision update', () => this.engine.update(this.scene, this.rules));
-    perf.measure('exploration', () => this.exploration.add(this.vision, before));
     perf.measure('token visibility', () => {
       this.perceived.clear();
       for (const t of this.scene.tokens.values()) this.perceived.set(t.id, perceivedToken(this.vision, t));

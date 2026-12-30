@@ -35,6 +35,7 @@ export class TileLayer {
   private levels = 0;
   private generation = 0;
   private frame = 0;
+  private shown = '';
 
   constructor(private readonly onArrival: () => void) {
     this.container.sortableChildren = true;
@@ -58,7 +59,8 @@ export class TileLayer {
     this.levels = Math.max(0, Math.ceil(Math.log2((Math.max(scene.cols, scene.rows) * PIXELS_PER_CELL) / TILE)));
   }
 
-  update(view: Viewport) {
+  /** Returns whether the picture changed. */
+  update(view: Viewport): boolean {
     const scene = this.scene!;
     this.frame++;
     for (let i = 0; i < UPLOADS_PER_FRAME && this.arrived.length; i++) this.accept(this.arrived.shift()!);
@@ -68,13 +70,18 @@ export class TileLayer {
     let complete = this.request(scene, this.levels, { ...view, x: 0, y: 0, width: scene.cols, height: scene.rows });
     if (wanted !== this.levels) complete = this.request(scene, wanted, view) && complete;
 
+    let shown = '';
     for (const [key, t] of this.tiles) {
       if (!t.sprite) continue;
       const inUse = t.lastUsed === this.frame;
       // Tiles of the previous level remain until the new level is complete.
       t.sprite.visible = inUse || (!complete && this.frame - t.lastUsed < 120);
+      if (t.sprite.visible) shown += `${key};`;
       if (this.tiles.size > MAX_TILES && !inUse && !t.sprite.visible) this.drop(key);
     }
+    const changed = shown !== this.shown;
+    this.shown = shown;
+    return changed;
   }
 
   private request(scene: SceneState, level: number, v: Viewport): boolean {

@@ -1,7 +1,7 @@
 import { RULES, baseSense, blocksSight, type SenseTable } from './rules';
 import type { Level, RuleSet, SceneState, Token, Wall } from './types';
 import {
-  buildSegments, computeVisibility, polygonContains, updateBlocking,
+  buildSegments, computeVisibility, polygonContains, polygonTouches, updateBlocking,
   type SegmentSet, type VisibilityPolygon,
 } from './visibility';
 
@@ -129,7 +129,8 @@ export class VisionEngine {
     for (const [id, p] of this.cache) {
       if (changed.some((w) =>
         Math.max(w.x1, w.x2) >= p.x - p.radius && Math.min(w.x1, w.x2) <= p.x + p.radius &&
-        Math.max(w.y1, w.y2) >= p.y - p.radius && Math.min(w.y1, w.y2) <= p.y + p.radius)) this.cache.delete(id);
+        Math.max(w.y1, w.y2) >= p.y - p.radius && Math.min(w.y1, w.y2) <= p.y + p.radius &&
+        polygonTouches(p, w))) this.cache.delete(id);
     }
   }
 }
@@ -150,16 +151,16 @@ export function lightLevelAt(v: Vision, x: number, y: number): Level {
 export function perceivedAt(v: Vision, x: number, y: number): Perceived {
   let level: Level = 0;
   let natural = false;
-  let actual: Level | -1 = -1;
+  const actual = lightLevelAt(v, x, y);
   for (const w of v.viewers) {
-    if (level === 2 && natural) break;
-    if (!polygonContains(w.polygon, x, y)) continue;
-    if (actual < 0) actual = lightLevelAt(v, x, y);
-    const base = w.base[actual as Level];
-    if (base > 0) natural = true;
+    const base = w.base[actual];
     const dx = x - w.polygon.x, dy = y - w.polygon.y;
-    const seen = dx * dx + dy * dy <= w.darkRadius * w.darkRadius ? w.dark[actual as Level] : base;
-    level = Math.max(level, base, seen) as Level;
+    const seen = Math.max(base, dx * dx + dy * dy <= w.darkRadius * w.darkRadius ? w.dark[actual] : 0) as Level;
+    // The sight test is the expensive part, so do it only when this viewer could add something.
+    if (seen <= level && (natural || base === 0)) continue;
+    if (!polygonContains(w.polygon, x, y)) continue;
+    if (base > 0) natural = true;
+    if (seen > level) level = seen;
   }
   return { level, grey: level > 0 && !natural };
 }

@@ -45,6 +45,16 @@ void main() {
   finalColor = vec4(max(natural, dark), natural, 0.0, 1.0);
 }`);
 
+/** For viewers with unlimited sight and no darkvision. Without discard, the GPU can reject hidden pixels early. */
+const plainViewerProgram = program('plain-viewer', `
+uniform sampler2D uLight;
+uniform vec3 uBase;
+void main() {
+  float light = texelFetch(uLight, ivec2(gl_FragCoord.xy), 0).r;
+  float level = light < 0.5 ? mix(uBase.x, uBase.y, light * 2.0) : mix(uBase.y, uBase.z, light * 2.0 - 1.0);
+  finalColor = vec4(level, level, 0.0, 1.0);
+}`);
+
 const compositeProgram = program('composite', `
 uniform sampler2D uScene;
 uniform sampler2D uVision;
@@ -101,6 +111,9 @@ export const viewerShader = (light: TextureSource) =>
     glProgram: viewerProgram,
     resources: { uLight: light, viewer: { uOrigin: vec2(), uRadii: vec2(), uBase: vec3(), uDark: vec3() } },
   });
+
+export const plainViewerShader = (light: TextureSource) =>
+  new Shader({ glProgram: plainViewerProgram, resources: { uLight: light, viewer: { uBase: vec3() } } });
 
 export const compositeShader = (scene: TextureSource, vision: TextureSource, explored: TextureSource) =>
   new Shader({

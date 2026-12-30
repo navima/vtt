@@ -213,10 +213,28 @@ export class Exploration {
         const b = Math.min(this.width, Math.ceil(Math.min(right, crossings[i + 1]!) - 0.5));
         if (a >= b) continue;
         if (!mask) target.fill(255, row + a, row + b);
-        else for (let k = row + a; k < row + b; k++) target[k]! |= mask[k]!;
+        else orRange(target, mask, row + a, row + b);
       }
     }
   }
+}
+
+/** target |= mask, four samples at a time. Both arrays start on a word boundary. */
+function orRange(target: Uint8Array, mask: Uint8Array, from: number, to: number) {
+  const first = Math.min(to, (from + 3) & ~3), last = Math.max(first, to & ~3);
+  for (let k = from; k < first; k++) target[k]! |= mask[k]!;
+  if (first < last) {
+    const t = wordsOf(target), m = wordsOf(mask);
+    for (let k = first >> 2; k < last >> 2; k++) t[k]! |= m[k]!;
+  }
+  for (let k = last; k < to; k++) target[k]! |= mask[k]!;
+}
+
+const wordViews = new WeakMap<Uint8Array, Uint32Array>();
+function wordsOf(bytes: Uint8Array): Uint32Array {
+  let words = wordViews.get(bytes);
+  if (!words) wordViews.set(bytes, (words = new Uint32Array(bytes.buffer, 0, bytes.length >> 2)));
+  return words;
 }
 
 type Clip = readonly [left: number, top: number, right: number, bottom: number];
