@@ -176,7 +176,7 @@
   ];
   const tools = $derived(TOOLS.filter(([t]) => dm || t === 'select' || t === 'measure' || (t === 'draw' && s.role === 'player')));
   const SHAPES: [MapView['measureShape'], string, string][] = [
-    ['line', 'Line', 'Distance between two points'], ['circle', 'Circle', 'Drag from the centre'], ['square', 'Square', 'Drag from corner to corner'],
+    ['line', 'Line', 'Distance between two points. Shift or right-click sets a corner.'], ['circle', 'Circle', 'Drag from the centre'], ['square', 'Square', 'Drag from corner to corner'],
     ['cone', 'Cone', 'Drag from the tip in any direction'],
   ];
   const WALLS: [Wall['kind'], string][] = [['wall', 'Wall'], ['door', 'Door'], ['window', 'Window']];

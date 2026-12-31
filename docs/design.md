@@ -226,6 +226,8 @@ Players and spectators always follow the active scene. The DM follows whichever 
 
 While a token is dragged, its position is sent as a transient message at 20 Hz, and receivers interpolate between positions. Dropping the token sends a `token.move` command with the path. Drag previews do not change fog or lighting: both update only when the move is committed, so nobody can scout by dragging a token around and cancelling.
 
+The person dragging sees a straight line from where the token was, with its length. Pressing Shift or the right mouse button sets a corner, and the line becomes a route of straight segments with their total length. The token then moves along exactly that route: if a wall blocks a segment, the move is refused. Without corners, a player's move whose straight line is blocked follows the way the pointer went. Corners are not sent to others during the drag.
+
 ### Joining and reconnecting
 
 - On connect, the client sends the server epoch, its current scene and the last sequence number it saw in each stream. The epoch is a random value generated at each server start.
@@ -484,6 +486,7 @@ A measurement is a line with its length, shown while the pointer is held down. O
 
 - Everyone on the same scene sees it as it is drawn. It is a transient message at 20 Hz, like a drag.
 - It disappears for everyone when it ends, including when the person measuring leaves, changes scene or is muted.
+- Pressing Shift or the right mouse button sets a corner in the line, up to 100. The label shows the length of all segments together, and everyone sees the corners.
 - Besides the line there are templates for areas of effect: a circle dragged from its centre, a square from corner to corner and a cone from its tip. The label shows the radius, side or length.
 - Templates highlight the cells whose middle they cover. A cone is as wide as it is long in D&D 5e and a quarter circle in Pathfinder 2e.
 - With snapping, sizes are whole cells. Squares start at cell corners; circles and cones at half cells. Directions stay free.

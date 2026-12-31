@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MAX_CELLS } from './layout.ts';
-import { MAX_NOTE, type ClientMessage, type Command, type UploadedImage, type WireCampaign, type WireScene } from './protocol.ts';
+import { MAX_CORNERS, MAX_NOTE, type ClientMessage, type Command, type UploadedImage, type WireCampaign, type WireScene } from './protocol.ts';
 import type { Grid, InitiativeEntry, Light, MapImage, MapObject, Note, SceneEdit, Seat, Token, Wall } from './types.ts';
 
 /** Checks everything a client sends, and campaigns that are imported. Only the server needs this, so it is not part of the index. */
@@ -109,7 +109,7 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
   z.strictObject({ t: z.literal('open'), scene: id }),
   z.strictObject({ t: z.literal('drag'), id, at: point.nullable() }),
   z.strictObject({ t: z.literal('stroke'), id, points: list(z.number().min(-2 * MAX_CELLS).max(3 * MAX_CELLS), 1000), ended: z.boolean() }),
-  z.strictObject({ t: z.literal('measure'), ruler: z.tuple([point, rulerEnd, z.enum(['circle', 'square', 'cone']).optional()]).readonly().nullable() }),
+  z.strictObject({ t: z.literal('measure'), ruler: z.tuple([point, rulerEnd, z.union([z.enum(['circle', 'square', 'cone']), list(point, MAX_CORNERS)]).optional()]).readonly().nullable() }),
   z.strictObject({ t: z.literal('ping') }),
 ]) satisfies z.ZodType<ClientMessage>;
 

@@ -90,6 +90,8 @@ Hidden things are hidden on screen only. A player who inspects the program in th
 | Input | Action |
 |---|---|
 | Drag a token | Move it. Alt bypasses snapping |
+| Shift or right-click while dragging a token | Set a corner. The token moves in straight lines from corner to corner, and the distance is that of the whole route |
+| Shift or right-click while measuring a line | Set a corner. The distance is that of the whole line |
 | Drag the map, or right-drag anywhere | Pan |
 | Wheel, F | Zoom, show the whole map |
 | C | Directed camera on or off: pans and zooms as needed to keep all tokens that players can see on the screen. Panning or zooming yourself turns it off |

@@ -72,8 +72,10 @@ export interface CommandResult {
 
 /** An area of effect. Its size runs from the centre of a circle, from one corner of a square to the opposite one, and from the tip of a cone. */
 export type Template = 'circle' | 'square' | 'cone';
-/** From where to where someone is measuring. Without a template it is a line. */
-export type Ruler = readonly [from: Point, to: Point, template?: Template];
+/** From where to where someone is measuring. Without a template it is a line, which can have corners on the way. */
+export type Ruler = readonly [from: Point, to: Point, shape?: Template | readonly Point[]];
+/** Corners one line can have. */
+export const MAX_CORNERS = 100;
 
 export type ClientMessage =
   /** First message after connecting. The other fields are missing when the client has no state yet. */

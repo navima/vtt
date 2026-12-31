@@ -20,15 +20,32 @@ export function mapCells(map: MapImage, grid: Grid): { cols: number; rows: numbe
 }
 
 /** Distance in cells, counting diagonals as the rule set does. */
-export function gridDistance(rules: RuleSet, [ax, ay]: Point, [bx, by]: Point): number {
-  const dx = Math.abs(bx - ax), dy = Math.abs(by - ay);
-  const long = Math.round(Math.max(dx, dy)), short = Math.round(Math.min(dx, dy));
-  return rules === 'pf2e' ? long + Math.floor(short / 2) : long;
+export function gridDistance(rules: RuleSet, from: Point, to: Point): number {
+  return pathDistance(rules, [from, to]);
 }
 
-/** Length of a line, radius of a circle, side of a square or length of a cone, in cells. */
-export function rulerLength(rules: RuleSet, [from, to, template]: Ruler): number {
-  if (!template) return gridDistance(rules, from, to);
+/** Distance in cells along straight segments. In Pathfinder every second diagonal counts double, over the whole path. */
+export function pathDistance(rules: RuleSet, path: readonly Point[]): number {
+  let long = 0, short = 0;
+  for (let i = 1; i < path.length; i++) {
+    const [ax, ay] = path[i - 1]!, [bx, by] = path[i]!;
+    const dx = Math.abs(bx - ax), dy = Math.abs(by - ay);
+    long += Math.max(dx, dy);
+    short += Math.min(dx, dy);
+  }
+  return Math.round(long) + (rules === 'pf2e' ? Math.floor(Math.round(short) / 2) : 0);
+}
+
+/** The points a measured line goes through. Null for templates. */
+export function rulerRoute([from, to, shape]: Ruler): readonly Point[] | null {
+  return typeof shape === 'string' ? null : [from, ...(shape ?? []), to];
+}
+
+/** Length of a line with its corners, radius of a circle, side of a square or length of a cone, in cells. */
+export function rulerLength(rules: RuleSet, ruler: Ruler): number {
+  const route = rulerRoute(ruler);
+  if (route) return pathDistance(rules, route);
+  const [from, to, template] = ruler;
   const dx = to[0] - from[0], dy = to[1] - from[1];
   return template === 'square' ? Math.max(Math.abs(dx), Math.abs(dy)) : Math.hypot(dx, dy);
 }
@@ -66,7 +83,7 @@ export function templateOutline(rules: RuleSet, [[x, y], [tx, ty], template]: Ru
 export function templateCells(rules: RuleSet, ruler: Ruler, cols: number, rows: number): { x: number; y: number; width: number }[] {
   const [[x, y], [tx, ty], template] = ruler;
   const length = rulerLength(rules, ruler);
-  if (!template || !length) return [];
+  if (rulerRoute(ruler) || !length) return [];
   const EDGE = 1e-6;
   const dx = tx - x, dy = ty - y;
   const covers = (px: number, py: number) => {

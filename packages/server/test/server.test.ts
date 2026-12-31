@@ -269,6 +269,14 @@ describe('permissions', () => {
     expect(bob.seen.flatMap((m) => (m.t === 'measure' ? [m.ruler] : []))).toEqual([[[1, 1], [-2, 4], 'square']]);
   });
 
+  it('passes the corners of a line on, but not too many', async () => {
+    const { alice, bob } = await party();
+    alice.raw({ t: 'measure', ruler: [[1, 1], [4, 4], [[4, 1]]] });
+    alice.raw({ t: 'measure', ruler: [[1, 1], [4, 4], Array(101).fill([4, 1])] });
+    await alice.sync(); await bob.sync();
+    expect(bob.seen.flatMap((m) => (m.t === 'measure' ? [m.ruler] : []))).toEqual([[[1, 1], [4, 4], [[4, 1]]]]);
+  });
+
   it('keeps measurements on their scene', async () => {
     const { dm, alice } = await party();
     const { id } = await dm.command({ type: 'scene.create', name: 'Other', from: 'blank' });

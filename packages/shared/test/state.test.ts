@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_GRID, DEMO_SCENE, ExplorationTracker, NO_INITIATIVE, advance, applyCampaignEvent, applyEvent, arrivalPlaces, copyScene, createTestScene,
   decodeExplored, encodeExplored, fromBase64, gridDistance, mapCells, packScene, random, removeEntries, reorderTie, saveEntry, sceneChecksum,
-  rulerLength, templateCells, templateEnd, toBase64, unpackScene, type CampaignState, type InitiativeEntry, type RuleSet, type Ruler, type SceneEvent,
+  pathDistance, rulerLength, templateCells, templateEnd, toBase64, unpackScene, type CampaignState, type InitiativeEntry, type RuleSet, type Ruler, type SceneEvent,
 } from '../src/index';
 
 const demo = createTestScene(DEMO_SCENE);
@@ -63,6 +63,14 @@ describe('grid', () => {
   it('counts diagonals by rule set', () => {
     expect(gridDistance('dnd5e', [0, 0], [4, 3])).toBe(4);
     expect(gridDistance('pf2e', [0, 0], [4, 3])).toBe(5);
+  });
+
+  it('adds up the segments of a path', () => {
+    expect(pathDistance('dnd5e', [[0, 0], [4, 0], [4, 3]])).toBe(7);
+    // Two single diagonals count like one double diagonal.
+    expect(pathDistance('pf2e', [[0, 0], [1, 1], [2, 0]])).toBe(3);
+    expect(pathDistance('dnd5e', [[0, 0]])).toBe(0);
+    expect(rulerLength('dnd5e', [[0, 0], [4, 3], [[4, 0]]])).toBe(7);
   });
 
   it('sizes templates in whole cells in any direction', () => {

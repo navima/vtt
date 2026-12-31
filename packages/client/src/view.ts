@@ -1,5 +1,5 @@
 import {
-  newId, pathBlocked, rulerLength, templateCells, templateEnd, templateOutline, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Template, type Token, type Wall,
+  MAX_CORNERS, newId, pathBlocked, pathDistance, rulerLength, rulerRoute, templateCells, templateEnd, templateOutline, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Template, type Token, type Wall,
 } from '@vtt/shared';
 import { ColorMatrixFilter, Container, Graphics, Sprite, Text, type Texture, type WebGLRenderer } from 'pixi.js';
 import { Pictures } from './art';
@@ -38,7 +38,8 @@ interface Preview {
 
 type Drag =
   | { kind: 'pan'; x: number; y: number; moved: boolean; click: (() => void) | null }
-  | { kind: 'token'; id: string; offset: Point; path: Point[]; x: number; y: number }
+  /** `path` is the way the pointer went. `corners` are set with Shift or the right button. */
+  | { kind: 'token'; id: string; offset: Point; path: Point[]; corners: Point[]; x: number; y: number }
   | { kind: 'item'; of: 'objects' | 'lights' | 'notes'; id: string; offset: Point; x: number; y: number; moved: boolean; click: () => void }
   | { kind: 'draw'; stroke: string; unsent: number[]; sentAt: number }
   /** `at` is the corner set by pressing. Null when a finger is still choosing where the segment ends. */
@@ -47,6 +48,20 @@ type Drag =
   | { kind: 'erase'; at: Point; reach: number; ids: Set<string> }
   | { kind: 'measure'; ruler: Ruler }
   | { kind: 'box'; from: Point; to: Point };
+
+/** A length to show on the map. */
+interface Distance {
+  cells: number;
+  at: Point;
+}
+
+/** From where the token was over the corners to where it is now. */
+function straightRoute({ path, corners, x, y }: Extract<Drag, { kind: 'token' }>): Point[] {
+  const route = [path[0]!, ...corners];
+  const [lx, ly] = route.at(-1)!;
+  if (x !== lx || y !== ly || !corners.length) route.push([x, y]);
+  return route;
+}
 
 /** Map and fog are drawn with at most this many pixels while the camera moves on a slow machine. */
 const MOTION_PIXELS = 1_500_000;
@@ -786,14 +801,15 @@ export class MapView {
       } else continue;
       overlay.stroke({ width: w ? 0.16 : 0.07, color: 0x9fd8ff });
     }
-    const measured: Ruler[] = [...game.rulers.values()];
-    if (drag?.kind === 'measure') measured.push(drag.ruler);
-    for (const ruler of measured) this.drawRuler(ruler);
+    const rulers: Ruler[] = [...game.rulers.values()];
+    if (drag?.kind === 'measure') rulers.push(drag.ruler);
+    for (const ruler of rulers) this.drawRuler(ruler);
+    const distances: Distance[] = rulers.map((r) => ({ cells: rulerLength(game.rules, r), at: r[1] }));
     if (drag?.kind === 'token') {
       const blocked = game.role !== 'dm' && !this.legalPath(drag);
-      const from = drag.path[0]!, to: Point = [drag.x, drag.y];
-      measured.push([from, to]);
-      overlay.moveTo(...from).lineTo(...to).stroke({ width: 0.06, color: blocked ? 0xff5a5a : 0x9fd8ff });
+      const route = straightRoute(drag);
+      distances.push({ cells: pathDistance(game.rules, route), at: [drag.x, drag.y] });
+      this.drawRoute(route, 0.06, blocked ? 0xff5a5a : 0x9fd8ff);
     } else if (drag?.kind === 'box') {
       const [x1, y1] = drag.from, [x2, y2] = drag.to;
       overlay.rect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)).fill({ color: 0x9fd8ff, alpha: 0.12 }).stroke({ width: 0.05, color: 0x9fd8ff });
@@ -805,7 +821,7 @@ export class MapView {
       }
       overlay.stroke({ width: 0.26, color: 0xff3030, alpha: 0.8, cap: 'round' });
     }
-    this.drawDistances(measured);
+    this.drawDistances(distances);
     if (this.chain) {
       overlay.moveTo(...this.chain.from).lineTo(...this.chain.to).stroke({ width: 0.1, color: 0xff5a5a });
       overlay.circle(...this.chain.from, 0.12).circle(...this.chain.to, 0.12).fill(0xffffff);
@@ -821,7 +837,8 @@ export class MapView {
   private drawRuler(ruler: Ruler) {
     const { overlay, game } = this;
     const [from, to, template] = ruler;
-    if (template) {
+    const route = rulerRoute(ruler);
+    if (!route) {
       if (!rulerLength(game.rules, ruler)) return;
       const cells = templateCells(game.rules, ruler, game.scene.cols, game.scene.rows);
       for (const c of cells) overlay.rect(c.x, c.y, c.width, 1);
@@ -829,25 +846,37 @@ export class MapView {
       overlay.poly(templateOutline(game.rules, ruler)).stroke({ width: 0.08, color: 0xffe08a, join: 'round' });
     }
     // The radius of a circle is worth seeing; the others show their size by themselves.
-    if (!template || template === 'circle') overlay.moveTo(...from).lineTo(...to).stroke({ width: template ? 0.04 : 0.08, color: 0xffe08a, cap: 'round' });
+    if (template === 'circle') overlay.moveTo(...from).lineTo(...to).stroke({ width: 0.04, color: 0xffe08a, cap: 'round' });
+    if (route) this.drawRoute(route, 0.08, 0xffe08a);
   }
 
-  private drawDistances(rulers: readonly Ruler[]) {
+  /** Straight segments with a dot at each corner. */
+  private drawRoute(route: readonly Point[], width: number, color: number) {
+    const { overlay } = this;
+    overlay.moveTo(...route[0]!);
+    for (const p of route.slice(1)) overlay.lineTo(...p);
+    overlay.stroke({ width, color, cap: 'round', join: 'round' });
+    const corners = route.slice(1, -1);
+    for (const [x, y] of corners) ring(overlay, x, y, width * 1.7);
+    if (corners.length) overlay.fill(color);
+  }
+
+  private drawDistances(distances: readonly Distance[]) {
     const { labels, game, drag } = this;
     const { distance, unit } = game.scene.grid;
-    while (labels.children.length < rulers.length) {
+    while (labels.children.length < distances.length) {
       labels.addChild(new Text({ text: '', anchor: { x: 0.5, y: 1.4 }, style: { fontFamily: 'system-ui, sans-serif', fontSize: 30, fontWeight: '600', fill: 0xffffff, stroke: { color: 0x101014, width: 6 } } }));
     }
     labels.children.forEach((label, i) => {
-      const ruler = rulers[i];
-      label.visible = !!ruler;
-      if (!ruler) return;
-      label.text = `${Math.round(rulerLength(game.rules, ruler) * distance * 100) / 100} ${unit}`;
+      const shown = distances[i];
+      label.visible = !!shown;
+      if (!shown) return;
+      label.text = `${Math.round(shown.cells * distance * 100) / 100} ${unit}`;
       label.scale.set((devicePixelRatio * 0.6) / this.camera.scale);
       // The own measurement comes last.
-      const own = i === rulers.length - 1 && (drag?.kind === 'measure' || drag?.kind === 'token');
+      const own = i === distances.length - 1 && (drag?.kind === 'measure' || drag?.kind === 'token');
       const finger = own ? this.touches.get(this.dragPointer) : undefined;
-      label.position.set(...(finger ? this.besideFinger(finger) : ruler[1]));
+      label.position.set(...(finger ? this.besideFinger(finger) : shown.at));
     });
   }
 
@@ -919,6 +948,12 @@ export class MapView {
       }
       if (!this.drag) return this.hover(this.nameAt(cell(e)), e);
       this.moveDrag(e, pixel(e), cell(e));
+      // While one button is held, the browser reports the others as movements.
+      if (this.drag.kind === 'token' || this.drag.kind === 'measure') {
+        if (e.button === 2 && e.buttons & 2) this.addCorner();
+        // The left button ends the drag even if the right one is still down.
+        else if (e.button === 0 && !(e.buttons & 1)) this.endDrag(cell(e), this.unsnapped(e));
+      }
       this.invalidate();
     });
     canvas.addEventListener('pointerleave', (e) => this.hover(null, e));
@@ -939,6 +974,10 @@ export class MapView {
       e.preventDefault();
       this.zoomAt(...pixel(e), Math.exp(-e.deltaY * 0.0015));
     }, { passive: false });
+    // On the window, because the canvas never has the focus.
+    addEventListener('keydown', (e) => {
+      if (e.key === 'Shift' && !e.repeat) this.addCorner();
+    });
   }
 
   private hover(name: string | null, e: PointerEvent) {
@@ -1143,7 +1182,7 @@ export class MapView {
     if (token && game.canMove(token.id)) {
       if (extend || !this.selection.has(token.id)) this.select(token.id, extend);
       this.previews.delete(token.id);
-      this.drag = { kind: 'token', id: token.id, offset: [token.x - at[0], token.y - at[1]], path: [[token.x, token.y]], x: token.x, y: token.y };
+      this.drag = { kind: 'token', id: token.id, offset: [token.x - at[0], token.y - at[1]], path: [[token.x, token.y]], corners: [], x: token.x, y: token.y };
       return;
     }
     if (token && game.role === 'player' && !game.campaign.playerMovement && game.campaign.grants.get(token.id)?.includes(game.seat)) this.onNotice('Movement locked');
@@ -1191,11 +1230,11 @@ export class MapView {
       case 'erase':
         return this.eraseTo(d, at);
       case 'measure': {
-        const [from, [x, y], template] = d.ruler;
+        const [from, [x, y], shape] = d.ruler;
         const free = this.unsnapped(e);
-        const to = template ? templateEnd(template, from, this.snapPoint(at, 0, true), this.snaps(free)) : this.snapPoint(at, 1, free);
+        const to = typeof shape === 'string' ? templateEnd(shape, from, this.snapPoint(at, 0, true), this.snaps(free)) : this.snapPoint(at, 1, free);
         if (to[0] === x && to[1] === y) return;
-        d.ruler = template ? [from, to, template] : [from, to];
+        d.ruler = shape ? [from, to, shape] : [from, to];
         this.game.sendRuler(d.ruler);
         return;
       }
@@ -1276,10 +1315,29 @@ export class MapView {
     }
   }
 
-  /** The direct line if possible, otherwise the way the pointer went. The DM ignores walls. */
+  /** Fixes the route of the dragged token or the measured line up to where it is now. The next segment starts here. */
+  private addCorner() {
+    const d = this.drag;
+    if (d?.kind === 'measure') {
+      const [from, to, corners = []] = d.ruler;
+      if (typeof corners === 'string' || corners.length >= MAX_CORNERS) return;
+      const [x, y] = corners.at(-1) ?? from;
+      // The others get it with the next movement; until then the line looks the same.
+      if (to[0] !== x || to[1] !== y) d.ruler = [from, to, [...corners, to]];
+      return this.invalidate();
+    }
+    if (d?.kind !== 'token') return;
+    const [x, y] = d.corners.at(-1) ?? d.path[0]!;
+    if (d.x === x && d.y === y) return;
+    d.corners.push([d.x, d.y]);
+    this.invalidate();
+  }
+
+  /** The straight route if possible, otherwise the way the pointer went, unless corners say which way to go. The DM ignores walls. */
   private legalPath(d: Extract<Drag, { kind: 'token' }>): readonly Point[] | null {
-    const direct: Point[] = [d.path[0]!, [d.x, d.y]];
+    const direct = straightRoute(d);
     if (this.game.role === 'dm' || !pathBlocked(this.game.scene, direct)) return direct;
+    if (d.corners.length) return null;
     const traced: Point[] = [...d.path, [d.x, d.y]];
     return pathBlocked(this.game.scene, traced) ? null : traced;
   }

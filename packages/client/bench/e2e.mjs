@@ -202,6 +202,36 @@ try {
   await drag(player, [6.5, 9.5], [2.5, 9.5]);
   await player.waitForTimeout(200);
   check('walls stop the player', String(await mira(player)) === '6.5,9.5', await mira(player));
+
+  // A corner in the route
+  await player.mouse.move(...(await at(player, 6.5, 9.5)));
+  await player.mouse.down();
+  await player.mouse.move(...(await at(player, 8.5, 9.5)), { steps: 5 });
+  await player.keyboard.down('Shift');
+  await player.mouse.move(...(await at(player, 8.5, 8.5)), { steps: 5 });
+  await player.waitForTimeout(80);
+  await player.screenshot({ path: `${out}/e2e-8-corner.png` });
+  const cornered = await player.evaluate(() => ({ corners: view.drag.corners, label: view.labels.children.filter((l) => l.visible).at(-1)?.text }));
+  check('Shift sets a corner and the distance follows it', String(cornered.corners) === '8.5,9.5' && cornered.label === '15 ft', cornered);
+  await player.keyboard.up('Shift');
+  await player.mouse.up();
+  await until('a move with a corner arrives', dm, () => [...game.scene.tokens.values()].some((t) => t.name === 'Mira' && t.x === 8.5 && t.y === 8.5));
+  await drag(player, [8.5, 8.5], [6.5, 9.5]);
+  await until('and the way back', dm, () => [...game.scene.tokens.values()].some((t) => t.name === 'Mira' && t.x === 6.5 && t.y === 9.5));
+  // The same with the right button, which is still down when the left one drops the token
+  await player.mouse.move(...(await at(player, 6.5, 9.5)));
+  await player.mouse.down();
+  await player.mouse.move(...(await at(player, 8.5, 9.5)), { steps: 5 });
+  await player.mouse.down({ button: 'right' });
+  await player.mouse.move(...(await at(player, 8.5, 8.5)), { steps: 5 });
+  check('the right button sets one corner', await player.evaluate(() => String(view.drag?.corners) === '8.5,9.5'));
+  await player.mouse.up();
+  check('releasing the left button drops the token', await player.evaluate(() => view.drag === null));
+  await player.mouse.up({ button: 'right' });
+  await until('and it moves there', dm, () => [...game.scene.tokens.values()].some((t) => t.name === 'Mira' && t.x === 8.5 && t.y === 8.5));
+  await drag(player, [8.5, 8.5], [6.5, 9.5]);
+  await until('and back once more', dm, () => [...game.scene.tokens.values()].some((t) => t.name === 'Mira' && t.x === 6.5 && t.y === 9.5));
+
   await player.mouse.move(...(await at(player, 6.5, 9.5)));
   await player.mouse.down();
   await player.mouse.move(...(await at(player, 8.5, 9.5)), { steps: 5 });
@@ -253,6 +283,14 @@ try {
     await until(`the ${name} sees a measurement while it happens`, p, (own) => String([...game.rulers.values()]) === '6.5,6.5,9.5,6.5' && view.labels.children.some((l) => l.visible && l.text === own), own);
   }
   await spectator.screenshot({ path: `${out}/e2e-9-measurement.png` });
+  await player.keyboard.press('Shift');
+  await player.mouse.move(...(await at(player, 9.5, 8.5)), { steps: 5 });
+  await until('others see a corner and the distance along it', spectator, () => String([...game.rulers.values()]) === '6.5,6.5,9.5,8.5,9.5,6.5'
+    && view.labels.children.some((l) => l.visible && l.text === `${5 * game.scene.grid.distance} ${game.scene.grid.unit}`));
+  await spectator.screenshot({ path: `${out}/e2e-9-corner.png` });
+  await player.mouse.click(...(await at(player, 9.5, 8.5)), { button: 'right' });
+  await player.mouse.move(...(await at(player, 8.5, 8.5)), { steps: 5 });
+  await until('the right button sets a corner in a measurement too', spectator, () => String([...game.rulers.values()]) === '6.5,6.5,8.5,8.5,9.5,6.5,9.5,8.5');
   await player.mouse.up();
   await until('and no longer once it ends', spectator, () => game.rulers.size === 0 && view.labels.children.every((l) => !l.visible));
 
