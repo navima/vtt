@@ -33,12 +33,12 @@
   const players = $derived([...campaign.seats.values()].filter((s) => s.role === 'player'));
   const controllers = $derived((token && campaign.grants.get(token.id)) ?? []);
   const hideable = $derived(selection.some((i) => scene.tokens.has(i) || scene.objects.has(i) || scene.walls.get(i)?.kind === 'door'));
-  const seen = $derived.by(() => {
+  const audience = $derived.by((): 'elsewhere' | 'visible' | 'unseen' => {
     void tick;
-    if (scene.id !== campaign.activeScene) return 'Players are on another scene';
-    if (!piece) return '';
+    if (scene.id !== campaign.activeScene) return 'elsewhere';
+    if (!piece) return 'visible';
     const visible = !piece.hidden && (token ? token.viewer || (game.perceived.get(token.id)?.level ?? 0) > 0 : game.exploration.isExplored(piece.x, piece.y));
-    return visible ? 'Players see this now' : 'Players do not see this now';
+    return visible ? 'visible' : 'unseen';
   });
 
   const changeToken = (change: Partial<Token>) => game.edit({ type: 'item.changed', kind: 'tokens', id: token!.id, change });
@@ -80,7 +80,7 @@
 
 {#key id}
   {#if piece}
-    <div class="row"><h2 class="grow">{token ? 'Token' : 'Object'}</h2><span class="muted">{seen}</span></div>
+    <div class="row"><h2 class="grow">{token ? 'Token' : 'Object'}</h2>{#if audience === 'elsewhere'}<span class="muted">Players are on another scene</span>{:else if audience === 'unseen'}{@render crossedEye()}{/if}</div>
     <label class="field">Name<input value={piece.name} maxlength="80" onchange={(e) => changePiece({ name: e.currentTarget.value.trim() })} /></label>
     <div class="pair">
       <label class="field">Size in cells<input type="number" min="0.25" max="20" step="any" value={piece.size} onchange={(e) => number(e, piece.size, (size) => changePiece({ size }))} /></label>
@@ -145,6 +145,13 @@
   {#if hideable}<button title="H" onclick={() => view.toggleHidden()}>{id ? ((piece ?? wall)?.hidden ? 'Reveal to players' : wall ? 'Make secret' : 'Hide from players') : 'Hide/reveal'}</button>{/if}
   <button class="danger" title="Delete" onclick={() => view.deleteSelection()}>Delete</button>
 </div>
+
+{#snippet crossedEye()}
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffd166" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Players do not see this now">
+    <title>Players do not see this now</title>
+    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /><path d="M4 3l16 18" />
+  </svg>
+{/snippet}
 
 {#if picking && piece}
   <ImagePicker campaign={campaign.id} kind={token ? 'tokens' : 'objects'} onclose={() => (picking = false)} onpick={(image) => changePiece({ image })} />
