@@ -93,7 +93,7 @@ Hidden things are hidden on screen only. A player who inspects the program in th
 | Drag the map, or right-drag anywhere | Pan |
 | Wheel, F | Zoom, show the whole map |
 | C | Directed camera on or off: pans and zooms as needed to keep all tokens that players can see on the screen. Panning or zooming yourself turns it off |
-| V, D, R | Move, draw, measure. Others see drawings and measurements |
+| V, D, R | Move, draw, measure. Others see drawings and measurements. Measure also has circle, square and cone templates |
 | Q, E | Rotate the selected token |
 | Esc | End the current action, then the tool, then the selection |
 

@@ -1,5 +1,5 @@
 import {
-  gridDistance, newId, pathBlocked, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Token, type Wall,
+  newId, pathBlocked, rulerLength, templateCells, templateEnd, templateOutline, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Template, type Token, type Wall,
 } from '@vtt/shared';
 import { ColorMatrixFilter, Container, Graphics, Sprite, Text, type Texture, type WebGLRenderer } from 'pixi.js';
 import { Pictures } from './art';
@@ -102,6 +102,8 @@ export class MapView {
   extend = false;
   free = false;
   /** What the wall tool draws. */
+  /** What the measuring tool draws. */
+  measureShape: 'line' | Template = 'line';
   wallKind: Wall['kind'] = 'wall';
   /** Whether the wall tool snaps. Separate from `free`, so that tokens keep snapping. */
   wallSnap = true;
@@ -786,7 +788,7 @@ export class MapView {
     }
     const measured: Ruler[] = [...game.rulers.values()];
     if (drag?.kind === 'measure') measured.push(drag.ruler);
-    for (const [from, to] of measured) overlay.moveTo(...from).lineTo(...to).stroke({ width: 0.08, color: 0xffe08a, cap: 'round' });
+    for (const ruler of measured) this.drawRuler(ruler);
     if (drag?.kind === 'token') {
       const blocked = game.role !== 'dm' && !this.legalPath(drag);
       const from = drag.path[0]!, to: Point = [drag.x, drag.y];
@@ -816,6 +818,20 @@ export class MapView {
     return this.strokes.size > 0 || this.pulses.length > 0;
   }
 
+  private drawRuler(ruler: Ruler) {
+    const { overlay, game } = this;
+    const [from, to, template] = ruler;
+    if (template) {
+      if (!rulerLength(game.rules, ruler)) return;
+      const cells = templateCells(game.rules, ruler, game.scene.cols, game.scene.rows);
+      for (const c of cells) overlay.rect(c.x, c.y, c.width, 1);
+      if (cells.length) overlay.fill({ color: 0xffe08a, alpha: 0.25 });
+      overlay.poly(templateOutline(game.rules, ruler)).stroke({ width: 0.08, color: 0xffe08a, join: 'round' });
+    }
+    // The radius of a circle is worth seeing; the others show their size by themselves.
+    if (!template || template === 'circle') overlay.moveTo(...from).lineTo(...to).stroke({ width: template ? 0.04 : 0.08, color: 0xffe08a, cap: 'round' });
+  }
+
   private drawDistances(rulers: readonly Ruler[]) {
     const { labels, game, drag } = this;
     const { distance, unit } = game.scene.grid;
@@ -826,7 +842,7 @@ export class MapView {
       const ruler = rulers[i];
       label.visible = !!ruler;
       if (!ruler) return;
-      label.text = `${Math.round(gridDistance(game.rules, ...ruler) * distance * 100) / 100} ${unit}`;
+      label.text = `${Math.round(rulerLength(game.rules, ruler) * distance * 100) / 100} ${unit}`;
       label.scale.set((devicePixelRatio * 0.6) / this.camera.scale);
       // The own measurement comes last.
       const own = i === rulers.length - 1 && (drag?.kind === 'measure' || drag?.kind === 'token');
@@ -1077,8 +1093,14 @@ export class MapView {
         return;
       }
       case 'measure': {
-        const from = this.snapPoint(at, 1, this.unsnapped(e));
-        this.drag = { kind: 'measure', ruler: [from, from] };
+        const free = this.unsnapped(e), shape = this.measureShape;
+        if (shape === 'line') {
+          const from = this.snapPoint(at, 1, free);
+          this.drag = { kind: 'measure', ruler: [from, from] };
+        } else {
+          const from = this.templateStart(shape, at, free);
+          this.drag = { kind: 'measure', ruler: [from, from, shape] };
+        }
         game.sendRuler(this.drag.ruler);
         return;
       }
@@ -1169,10 +1191,11 @@ export class MapView {
       case 'erase':
         return this.eraseTo(d, at);
       case 'measure': {
-        const [from, [x, y]] = d.ruler;
-        const to = this.snapPoint(at, 1, this.unsnapped(e));
+        const [from, [x, y], template] = d.ruler;
+        const free = this.unsnapped(e);
+        const to = template ? templateEnd(template, from, this.snapPoint(at, 0, true), this.snaps(free)) : this.snapPoint(at, 1, free);
         if (to[0] === x && to[1] === y) return;
-        d.ruler = [from, to];
+        d.ruler = template ? [from, to, template] : [from, to];
         this.game.sendRuler(d.ruler);
         return;
       }
@@ -1269,10 +1292,20 @@ export class MapView {
 
   // ---- Places and hits ----
 
+  private snaps(free: boolean): boolean {
+    return this.snap && this.game.scene.grid.snap && !free;
+  }
+
+  /** Squares start at a corner of a cell. Circles and cones can also start in its middle or at the middle of a side. */
+  private templateStart(template: Template, [x, y]: Point, free: boolean): Point {
+    const step = template === 'square' ? 1 : 2;
+    return this.snapPoint(this.snaps(free) ? [Math.round(x * step) / step, Math.round(y * step) / step] : [x, y], 0, true);
+  }
+
   /** Middle of the cells something of this size covers, kept on the map. */
   private snapPoint([x, y]: Point, size: number, free: boolean): Point {
-    const { cols, rows, grid } = this.game.scene;
-    if (this.snap && grid.snap && !free) {
+    const { cols, rows } = this.game.scene;
+    if (this.snaps(free)) {
       const half = Math.round(size) % 2 ? 0.5 : 0;
       x = Math.round(x - half) + half;
       y = Math.round(y - half) + half;

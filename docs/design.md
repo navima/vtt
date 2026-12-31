@@ -484,6 +484,10 @@ A measurement is a line with its length, shown while the pointer is held down. O
 
 - Everyone on the same scene sees it as it is drawn. It is a transient message at 20 Hz, like a drag.
 - It disappears for everyone when it ends, including when the person measuring leaves, changes scene or is muted.
+- Besides the line there are templates for areas of effect: a circle dragged from its centre, a square from corner to corner and a cone from its tip. The label shows the radius, side or length.
+- Templates highlight the cells whose middle they cover. A cone is as wide as it is long in D&D 5e and a quarter circle in Pathfinder 2e.
+- With snapping, sizes are whole cells. Squares start at cell corners; circles and cones at half cells. Directions stay free.
+- Template sizes are straight distances. Only the line counts diagonals as the rule set does.
 - Anyone can measure, but measurements by spectators and muted players stay on their own screen.
 
 ### Directed camera

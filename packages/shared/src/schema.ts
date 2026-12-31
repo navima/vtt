@@ -17,6 +17,8 @@ const rotation = z.number().min(-360).max(360);
 const image = z.string().regex(/^(art:\d{1,2}|[0-9a-f]{32})$/).nullable();
 const asset = z.string().regex(/^[0-9a-f]{32}$/);
 const point = z.tuple([place, place]).readonly();
+/** Templates may reach beyond the map. */
+const rulerEnd = z.tuple([wallEnd, wallEnd]).readonly();
 const level = z.union([z.literal(0), z.literal(1), z.literal(2)]);
 const ruleSet = z.enum(['dnd5e', 'pf2e']);
 const step = z.union([z.literal(1), z.literal(-1)]);
@@ -107,7 +109,7 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
   z.strictObject({ t: z.literal('open'), scene: id }),
   z.strictObject({ t: z.literal('drag'), id, at: point.nullable() }),
   z.strictObject({ t: z.literal('stroke'), id, points: list(z.number().min(-2 * MAX_CELLS).max(3 * MAX_CELLS), 1000), ended: z.boolean() }),
-  z.strictObject({ t: z.literal('measure'), ruler: z.tuple([point, point]).readonly().nullable() }),
+  z.strictObject({ t: z.literal('measure'), ruler: z.tuple([point, rulerEnd, z.enum(['circle', 'square', 'cone']).optional()]).readonly().nullable() }),
   z.strictObject({ t: z.literal('ping') }),
 ]) satisfies z.ZodType<ClientMessage>;
 

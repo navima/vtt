@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_GRID, DEMO_SCENE, ExplorationTracker, NO_INITIATIVE, advance, applyCampaignEvent, applyEvent, arrivalPlaces, copyScene, createTestScene,
   decodeExplored, encodeExplored, fromBase64, gridDistance, mapCells, packScene, random, removeEntries, reorderTie, saveEntry, sceneChecksum,
-  toBase64, unpackScene, type CampaignState, type InitiativeEntry, type SceneEvent,
+  rulerLength, templateCells, templateEnd, toBase64, unpackScene, type CampaignState, type InitiativeEntry, type RuleSet, type Ruler, type SceneEvent,
 } from '../src/index';
 
 const demo = createTestScene(DEMO_SCENE);
@@ -63,6 +63,26 @@ describe('grid', () => {
   it('counts diagonals by rule set', () => {
     expect(gridDistance('dnd5e', [0, 0], [4, 3])).toBe(4);
     expect(gridDistance('pf2e', [0, 0], [4, 3])).toBe(5);
+  });
+
+  it('sizes templates in whole cells in any direction', () => {
+    expect(templateEnd('circle', [5, 5], [8.2, 5], true)).toEqual([8, 5]);
+    expect(templateEnd('circle', [5, 5], [5, 5], true)).toEqual([5, 5]);
+    expect(templateEnd('square', [5, 5], [2.8, 6], true)).toEqual([3, 7]);
+    expect(rulerLength('pf2e', [[5, 5], templateEnd('cone', [5, 5], [7, 7.3], true), 'cone'])).toBeCloseTo(3);
+    expect(rulerLength('dnd5e', [[5, 5], templateEnd('cone', [5, 5], [5, 7.3], false), 'cone'])).toBeCloseTo(2.3);
+  });
+
+  it('finds the cells a template covers', () => {
+    const widths = (rules: RuleSet, ruler: Ruler) => templateCells(rules, ruler, 20, 20).map((r) => r.width);
+    expect(widths('dnd5e', [[10, 10], [14, 10], 'circle'])).toEqual([4, 6, 8, 8, 8, 8, 6, 4]);
+    expect(templateCells('dnd5e', [[5, 5], [3, 7], 'square'], 20, 20)).toEqual([{ x: 3, y: 5, width: 2 }, { x: 3, y: 6, width: 2 }]);
+    // Downwards from the middle of a cell, which is not covered itself.
+    expect(widths('dnd5e', [[5.5, 5.5], [5.5, 8.5], 'cone'])).toEqual([1, 3, 3]);
+    expect(widths('pf2e', [[5.5, 5.5], [5.5, 8.5], 'cone'])).toEqual([3, 5, 1]);
+    // Only cells on the map
+    expect(widths('dnd5e', [[0, 0], [2, 0], 'circle'])).toEqual([2, 1]);
+    expect(widths('dnd5e', [[5, 5], [5, 5], 'circle'])).toEqual([]);
   });
 
   it('places arriving tokens apart, near the arrival point and not behind walls', () => {

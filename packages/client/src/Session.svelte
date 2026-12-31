@@ -36,7 +36,7 @@
   function read() {
     return {
       ready: game.ready, status: game.status, role: game.role, seatRole: game.seatRole, campaign: game.campaign, scene: game.scene,
-      presence: game.presence, tool: view?.tool ?? 'select', wallKind: view?.wallKind ?? 'wall', wallSnap: view?.wallSnap ?? true, fog: view?.dmFog ?? true,
+      presence: game.presence, tool: view?.tool ?? 'select', measureShape: view?.measureShape ?? 'line', wallKind: view?.wallKind ?? 'wall', wallSnap: view?.wallSnap ?? true, fog: view?.dmFog ?? true,
       extend: view?.extend ?? false, free: view?.free ?? false, directed: view?.directed ?? false, drawingWall: view?.drawingWall ?? false,
       selection: view ? [...view.selection] : [],
     };
@@ -169,12 +169,16 @@
 
   const TOOLS: [Tool, string, string, string][] = [
     ['select', 'V', 'Move', 'Move and select. Shift-drag selects an area.'], ['draw', 'D', 'Draw', 'Draw. Drawings fade after 5 seconds.'],
-    ['measure', 'R', 'Measure', 'Measure a distance'], ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
+    ['measure', 'R', 'Measure', 'Measure a distance, or the area of a circle, square or cone'], ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
     ['erase', 'X', 'Erase', 'Erase walls, doors and windows. Click one or drag across several. Esc during a drag keeps them.'],
     ['token', 'T', 'Token', 'Place a token'], ['object', 'O', 'Object', 'Place an object. It starts hidden.'], ['light', 'L', 'Light', 'Place a light'],
     ['note', 'A', 'Note', 'Write a note on the map, such as the DC of a lock. Only the DM sees it.'],
   ];
   const tools = $derived(TOOLS.filter(([t]) => dm || t === 'select' || t === 'measure' || (t === 'draw' && s.role === 'player')));
+  const SHAPES: [MapView['measureShape'], string, string][] = [
+    ['line', 'Line', 'Distance between two points'], ['circle', 'Circle', 'Drag from the centre'], ['square', 'Square', 'Drag from corner to corner'],
+    ['cone', 'Cone', 'Drag from the tip in any direction'],
+  ];
   const WALLS: [Wall['kind'], string][] = [['wall', 'Wall'], ['door', 'Door'], ['window', 'Window']];
   const door = $derived(menu?.hit?.kind === 'walls' ? s.scene.walls.get(menu.hit.id) : undefined);
   const lamp = $derived(menu?.hit?.kind === 'lights' ? s.scene.lights.get(menu.hit.id) : undefined);
@@ -197,6 +201,10 @@
       {#each tools as [tool, k, label, title]}
         <button aria-pressed={s.tool === tool} title="{title} ({k})" onclick={() => setTool(tool)}>{label}<kbd>{k}</kbd></button>
       {/each}
+      {#if s.tool === 'measure'}
+        <hr />
+        {#each SHAPES as [shape, label, title]}<button aria-pressed={s.measureShape === shape} {title} onclick={() => change((v) => (v.measureShape = shape))}>{label}</button>{/each}
+      {/if}
       {#if s.tool === 'wall'}
         <hr />
         {#each WALLS as [kind, label]}<button aria-pressed={s.wallKind === kind} onclick={() => change((v) => (v.wallKind = kind))}>{label}</button>{/each}

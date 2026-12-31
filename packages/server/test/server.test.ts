@@ -262,6 +262,13 @@ describe('permissions', () => {
     expect(await got(bob)).toHaveLength(before);
   });
 
+  it('passes templates on, even where they reach beyond the map', async () => {
+    const { alice, bob } = await party();
+    alice.raw({ t: 'measure', ruler: [[1, 1], [-2, 4], 'square'] });
+    await alice.sync(); await bob.sync();
+    expect(bob.seen.flatMap((m) => (m.t === 'measure' ? [m.ruler] : []))).toEqual([[[1, 1], [-2, 4], 'square']]);
+  });
+
   it('keeps measurements on their scene', async () => {
     const { dm, alice } = await party();
     const { id } = await dm.command({ type: 'scene.create', name: 'Other', from: 'blank' });

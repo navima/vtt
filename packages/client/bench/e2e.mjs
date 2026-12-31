@@ -255,6 +255,24 @@ try {
   await spectator.screenshot({ path: `${out}/e2e-9-measurement.png` });
   await player.mouse.up();
   await until('and no longer once it ends', spectator, () => game.rulers.size === 0 && view.labels.children.every((l) => !l.visible));
+
+  // Templates
+  for (const [label, to, size, end] of [['Circle', [9.2, 6], '3', '9,6'], ['Square', [9.1, 8], '3', '9,9'], ['Cone', [10.1, 6], '4', '10,6']]) {
+    await button(player, label).click();
+    await player.mouse.move(...(await at(player, 6.1, 6.1)));
+    await player.mouse.down();
+    await player.mouse.move(...(await at(player, ...to)), { steps: 5 });
+    const shape = label.toLowerCase();
+    await until(`others see a ${shape} template with its size`, spectator, ([shape, size, end]) => {
+      const [from, to, template] = [...game.rulers.values()][0] ?? [];
+      const text = `${size * game.scene.grid.distance} ${game.scene.grid.unit}`;
+      return template === shape && String(from) === '6,6' && to.map((v) => Math.round(v * 100) / 100).join() === end && view.labels.children.some((l) => l.visible && l.text === text);
+    }, [shape, size, end]);
+    await spectator.screenshot({ path: `${out}/e2e-9-template-${shape}.png` });
+    await player.mouse.up();
+  }
+  await until('templates disappear too', spectator, () => game.rulers.size === 0);
+  await button(player, 'Line').click();
   await player.keyboard.press('v');
 
   // DM preview of the player view
