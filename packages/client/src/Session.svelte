@@ -1,6 +1,6 @@
 <script lang="ts">
   import { GROUND_STEP, MAX_GROUND, TERRAIN, newId, nextName, placePrefab, prefabOf, type Point, type Prefab, type TerrainLevel, type Wall } from '@vtt/shared';
-  import { onMount, tick as rendered } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import Campaign from './Campaign.svelte';
   import Icon, { type IconName } from './Icon.svelte';
@@ -34,7 +34,6 @@
   let rightWidth = $state(0);
   let columnsWidth = $state(0);
   let barWidth = $state(0);
-  let tick = $state(0);
   /** The note that was just placed, whose text comes next. */
   let written = $state('');
   let s = $state.raw(read());
@@ -101,12 +100,10 @@
     game.onStroke = (id, points, colour, ended) => v.annotate(id, points, colour, ended);
     game.onPing = (at, target, colour) => v.showPing(at, target, colour);
     game.onStrokesCleared = () => v.clearAnnotations();
-    const update = game.exploration.onUpdate;
-    game.exploration.onUpdate = () => { update(); tick++; };
     if (!small.current) opened = [game.role === 'dm' ? 'selection' : 'initiative'];
     refresh();
     // What the panels cover is known only once they are there.
-    await rendered();
+    await tick();
     v.showParty();
     Object.assign(window, { game, view: v });
   }
@@ -340,7 +337,7 @@
               <section class="dock column" aria-label={label} {@attach (e) => e.scrollIntoView({ block: 'nearest', inline: 'nearest' })}>
                 <header class="row"><h2 class="grow">{label}</h2><button class="quiet" title="Close" aria-label="Close {label.toLowerCase()}" onclick={() => closePanel(panel)}><Icon name="close" size={16} /></button></header>
                 {#if panel === 'selection'}
-                  <Inspector {game} {view} {written} onwritten={() => (written = '')} onsaveprefab={savePrefab} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} {tick} />
+                  <Inspector {game} {view} {written} onwritten={() => (written = '')} onsaveprefab={savePrefab} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} />
                 {:else if panel === 'initiative'}<Initiative {game} campaign={s.campaign} scene={s.scene} selection={s.selection} {dm} />
                 {:else if panel === 'scene'}<Scenes {game} campaign={s.campaign} scene={s.scene} placing={s.tool === 'arrival'} onplacearrival={() => setTool('arrival')} />
                 {:else if panel === 'campaign'}<Campaign {game} campaign={s.campaign} />

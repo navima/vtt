@@ -14,14 +14,12 @@
     scene: SceneState;
     rules: RuleSet;
     selection: readonly string[];
-    /** Changes with exploration, which decides what players see. */
-    tick: number;
     /** A note that was just placed. Typing replaces its text. */
     written: string;
     onwritten: () => void;
     onsaveprefab: (id: string) => void;
   }
-  let { game, view, campaign, scene, rules, selection, tick, written, onwritten, onsaveprefab }: Props = $props();
+  let { game, view, campaign, scene, rules, selection, written, onwritten, onsaveprefab }: Props = $props();
   let amount = $state<number | null>(null);
 
   const id = $derived(selection.length === 1 ? selection[0]! : null);
@@ -37,13 +35,6 @@
   const controllers = $derived((token && campaign.grants.get(token.id)) ?? []);
   const hideable = $derived(selection.some((i) => scene.tokens.has(i) || scene.objects.has(i) || scene.walls.get(i)?.kind === 'door'));
   const wounded = $derived(selection.flatMap((i) => scene.tokens.get(i) ?? []).filter((t) => typeof t.stats?.hp === 'number'));
-  const audience = $derived.by((): 'elsewhere' | 'visible' | 'unseen' => {
-    void tick;
-    if (scene.id !== campaign.activeScene) return 'elsewhere';
-    if (!piece) return 'visible';
-    const visible = !piece.hidden && (token ? token.viewer || (game.perceived.get(token.id)?.level ?? 0) > 0 : game.exploration.isExplored(piece.x, piece.y));
-    return visible ? 'visible' : 'unseen';
-  });
 
   const changeWall = (change: Partial<Wall>) => game.edit({ type: 'item.changed', kind: 'walls', id: wall!.id, change });
   const changeLight = ({ on, ...change }: Partial<Omit<Light, 'id'>>) => (on === undefined
@@ -84,7 +75,7 @@
 
 {#key id}
   {#if piece}
-    <div class="row"><h2 class="grow">{token ? 'Token' : 'Object'}</h2>{#if audience === 'elsewhere'}<span class="muted">Players are on another scene</span>{:else if audience === 'unseen'}{@render crossedEye()}{/if}</div>
+    <div class="row"><h2 class="grow">{token ? 'Token' : 'Object'}</h2>{#if scene.id !== campaign.activeScene}<span class="muted">Players are on another scene</span>{/if}{#if piece.hidden}{@render crossedEye()}{/if}</div>
     {@render hitPoints()}
     <PieceFields campaign={campaign.id} {token} {object} light={light ?? null} {rules} grid={scene.grid}
       ontoken={(change) => game.edit({ type: 'item.changed', kind: 'tokens', id: piece.id, change })}
@@ -133,8 +124,8 @@
 </div>
 
 {#snippet crossedEye()}
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffd166" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Players do not see this now">
-    <title>Players do not see this now</title>
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffd166" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Hidden from players">
+    <title>Hidden from players</title>
     <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /><path d="M4 3l16 18" />
   </svg>
 {/snippet}
