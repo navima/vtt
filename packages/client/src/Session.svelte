@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { GROUND_STEP, MAX_GROUND, TERRAIN, newId, type Point, type TerrainLevel, type Wall } from '@vtt/shared';
+  import { GROUND_STEP, MAX_GROUND, TERRAIN, newId, nextName, placePrefab, prefabOf, type Point, type Prefab, type TerrainLevel, type Wall } from '@vtt/shared';
   import { onMount } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import Initiative from './Initiative.svelte';
@@ -7,6 +7,7 @@
   import { OnlineGame } from './online';
   import People from './People.svelte';
   import { Perf } from './perf';
+  import Prefabs from './Prefabs.svelte';
   import Scenes from './Scenes.svelte';
   import { createView } from './setup';
   import './ui.css';
@@ -27,6 +28,7 @@
   const small = new MediaQuery('max-width: 900px');
   let collapsed = $state(small.current);
   let toolsWidth = $state(0);
+  let drawer = $state(false);
   let tick = $state(0);
   /** The note that was just placed, whose text comes next. */
   let written = $state('');
@@ -93,7 +95,7 @@
   // Matches the places of the panels in the styles below. An open panel on a small screen covers nearly everything, so it does not count.
   $effect(() => view?.setCovered(small.current
     ? { left: 0, right: 0, top: barWraps ? 96 : 56, bottom: touch.current ? 130 : 72 }
-    : { left: toolsWidth + 12, right: collapsed ? 0 : 302, top: 56, bottom: touch.current ? 64 : 0 }));
+    : { left: toolsWidth + 12 + (drawer && dm ? 268 : 0), right: collapsed ? 0 : 302, top: 56, bottom: touch.current ? 64 : 0 }));
 
   function change(run: (v: MapView) => void) {
     if (!view) return;
@@ -131,10 +133,7 @@
       const token = scene.tokens.get(id), object = scene.objects.get(id), note = scene.notes.get(id);
       const copy = newId();
       if (token) {
-        // "Goblin 2" is followed by the next free number.
-        const base = token.name.replace(/\s*\d+$/, '');
-        const numbers = [...scene.tokens.values()].flatMap((t) => (t.name.startsWith(base) ? Number(/\s(\d+)$/.exec(t.name)?.[1] ?? 1) : []));
-        game.edit({ type: 'items.added', kind: 'tokens', items: [{ ...next(token), id: copy, name: base ? `${base} ${Math.max(...numbers) + 1}`.slice(0, 80) : '' }] });
+        game.edit({ type: 'items.added', kind: 'tokens', items: [{ ...next(token), id: copy, name: nextName(token.name, scene.tokens.values()) }] });
       } else if (object) game.edit({ type: 'items.added', kind: 'objects', items: [{ ...next(object), id: copy }] });
       else if (note) game.edit({ type: 'items.added', kind: 'notes', items: [{ ...note, id: copy, x: note.x + (note.x + 1 <= scene.cols ? 1 : -1) }] });
       else continue;
@@ -143,6 +142,25 @@
       if (lights.length) game.edit({ type: 'items.added', kind: 'lights', items: lights });
     }
     change((v) => copies.forEach((id, i) => v.select(id, i > 0)));
+  }
+
+  function toggleDrawer() {
+    drawer = !drawer;
+    // There is not enough room for both.
+    if (drawer && small.current) collapsed = true;
+  }
+  function placeCopy(prefab: Prefab, at: Point) {
+    const id = newId();
+    game.edit(...placePrefab(prefab, at, game.scene, id));
+    change((v) => { v.setTool('select'); v.select(id, false); });
+  }
+  function savePrefab(id: string) {
+    const prefab = prefabOf(game.scene, id);
+    if (!prefab) return;
+    game.request({ type: 'prefab.save', prefab }).then(() => {
+      if (!drawer) toggleDrawer();
+      showNotice(`"${prefab.item.name || 'Unnamed'}" is now a prefab`);
+    }, (e: Error) => showNotice(e.message));
   }
 
   const toggleMovement = () => game.send({ type: 'campaign.change', change: { playerMovement: !game.campaign.playerMovement } });
@@ -164,7 +182,8 @@
     if (k === 'q' || k === 'e') return view.rotateSelection(k === 'q' ? -45 : 45);
     if (game.seatRole === 'dm' && k === 'm') return toggleMovement();
     if (!dm) return;
-    if (k === 'h') view.toggleHidden();
+    if (k === 'b') toggleDrawer();
+    else if (k === 'h') view.toggleHidden();
     else if (k === 'n') game.send({ type: 'initiative.advance', by: 1 });
     else if (k === 'delete') view.deleteSelection();
   }
@@ -251,6 +270,7 @@
         {@render paintShape()}
       {/if}
       <hr />
+      {#if dm}<button aria-pressed={drawer} title="Tokens and objects to drag onto the map (B)" onclick={toggleDrawer}>Prefabs<kbd>B</kbd></button>{/if}
       <button title="Show the whole map (F)" onclick={() => change((v) => v.fitScene())}>Fit<kbd>F</kbd></button>
       <button aria-pressed={s.directed} title="Directed camera: keep all tokens that players can see on the screen. Moving the map yourself turns it off. (C)" onclick={toggleDirected}>Directed<kbd>C</kbd></button>
     </nav>
@@ -281,7 +301,7 @@
       <button class="fold" aria-expanded={!collapsed} onclick={() => (collapsed = !collapsed)}>{collapsed ? 'Show panel' : 'Hide panel'}</button>
       {#if !collapsed}
         {#if dm && s.selection.length}
-          <section class="panel" aria-label="Selection"><Inspector {game} {view} {written} onwritten={() => (written = '')} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} {tick} /></section>
+          <section class="panel" aria-label="Selection"><Inspector {game} {view} {written} onwritten={() => (written = '')} onsaveprefab={savePrefab} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} {tick} /></section>
         {/if}
         <section class="panel">
           {#if dm}
@@ -295,6 +315,12 @@
         </section>
       {/if}
     </aside>
+
+    {#if dm && drawer}
+      <section class="panel drawer" aria-label="Prefabs" style:--left="{toolsWidth + 20}px">
+        <Prefabs {game} {view} campaign={s.campaign} scene={s.scene} rules={game.rules} onplace={placeCopy} onclose={toggleDrawer} />
+      </section>
+    {/if}
   {/if}
 
   {#if menu && dm}
@@ -343,6 +369,8 @@
   aside > * { pointer-events: auto; }
   aside section { grid-template-columns: minmax(0, 1fr); overflow: auto; flex: 0 1 auto; min-height: 120px; }
   .fold { align-self: flex-end; flex: none; background: var(--panel); border-color: var(--line); }
+  /* Below the bar at the top, which can be wide, and above the touch controls. */
+  .drawer { position: absolute; top: 60px; left: var(--left); width: 260px; max-height: calc(100% - 136px); box-sizing: border-box; grid-template-columns: minmax(0, 1fr); overflow: auto; }
   .menu { position: absolute; width: 180px; padding: 5px; gap: 2px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.5); }
   .menu button { background: none; border-color: transparent; text-align: left; }
   .menu button:hover { background: #383842; }
@@ -366,6 +394,7 @@
     .touch { bottom: 72px; left: 8px; }
     .bar { top: 8px; left: 8px; translate: none; flex-wrap: wrap; max-width: calc(100% - 130px); }
     aside { top: 8px; right: 8px; bottom: 72px; width: min(290px, calc(100% - 16px)); }
+    .drawer { top: auto; bottom: 132px; left: 8px; right: 8px; width: auto; max-height: 40%; }
     .notices { bottom: 132px; width: max-content; max-width: calc(100% - 16px); }
   }
 </style>

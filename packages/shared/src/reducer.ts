@@ -124,5 +124,9 @@ export function applyCampaignEvent(campaign: CampaignState, event: CampaignEvent
       return { ...campaign, activeScene: event.id, nextScene: campaign.nextScene === event.id ? null : campaign.nextScene };
     case 'initiative.changed':
       return { ...campaign, initiative: event.initiative };
+    case 'prefab.saved':
+      return { ...campaign, prefabs: new Map(campaign.prefabs).set(event.prefab.id, event.prefab) };
+    case 'prefab.removed':
+      return { ...campaign, prefabs: without(campaign.prefabs, (p) => p.id === event.id) };
   }
 }

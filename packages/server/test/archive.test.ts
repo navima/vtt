@@ -67,6 +67,7 @@ async function prepare(h: Host) {
   await artist.command({ type: 'drawing.add', scene: dm.scene.id, id: 'd1', points: [1, 1, 2, 2] });
   await dm.sync();
   await dm.command({ type: 'initiative.save', entries: [{ id: 'e1', name: 'Hero', value: 12, token: token.id, hidden: false }] });
+  await dm.command({ type: 'prefab.save', prefab: { id: 'p1', kind: 'objects', light: null, item: { name: 'Chest', size: 1, rotation: 0, image: image.id, note: 'DC 12', hidden: true } } });
   const second = (await dm.command({ type: 'scene.create', name: 'Meadow', from: { asset: map.id } })).id!;
   await dm.command({ type: 'campaign.change', change: { nextScene: second } });
   return { session, dm, invite, alice, map, image, token };
@@ -112,7 +113,7 @@ it('brings a campaign to the same and to another server', async () => {
       };
     };
     expect(plain(copy)).toEqual(plain(dm));
-    expect(plain(copy)).toMatchObject({ name: 'Tëst / 1', next: 'Meadow', grants: [[token.id, ['Alice']]] });
+    expect(plain(copy)).toMatchObject({ name: 'Tëst / 1', next: 'Meadow', grants: [[token.id, ['Alice']]], prefabs: [{ item: { name: 'Chest', image: image.id } }] });
     const content = (c: TestClient) => ({ ...packScene(c.scene), id: '', drawings: [...c.scene.drawings.values()].map((d) => ({ ...d, seat: c.campaign.seats.get(d.seat)?.name })) });
     expect(content(copy)).toEqual(content(dm));
     expect(content(copy).drawings).toMatchObject([{ id: 'd1', seat: 'Alice' }]);
@@ -134,7 +135,7 @@ it('brings a campaign to the same and to another server', async () => {
   expect(readdirSync(path(other.directory, 'tmp'))).toEqual([]);
 });
 
-it('reads files from before there were notes, drawings, terrain and elevation', async () => {
+it('reads files from before there were notes, drawings, terrain, elevation and prefabs', async () => {
   const h = await host();
   const { session } = await prepare(h);
   const files = await unzip(Buffer.from(await (await exported(h, session)).arrayBuffer()));
@@ -142,12 +143,13 @@ it('reads files from before there were notes, drawings, terrain and elevation', 
     if (!name.endsWith('.json')) continue;
     const json = JSON.parse(String(content));
     if (json.scene) { delete json.scene.notes; delete json.scene.drawings; delete json.scene.terrain; delete json.scene.ground; }
-    else json.version = 1;
+    else { json.version = 1; delete json.campaign.prefabs; }
     files.set(name, Buffer.from(JSON.stringify(json)));
   }
   const r = await post(h, session, '/api/import', await zip(files));
   expect(r.status).toBe(200);
   const { campaign } = (await r.json()) as { campaign: string };
+  expect(h.store.loadCampaign(campaign)!.prefabs.size).toBe(0);
   const { scene } = h.store.loadScene(h.store.loadCampaign(campaign)!.activeScene)!;
   expect([scene.notes.size, scene.drawings.size, scene.terrain.length, scene.ground.length]).toEqual([0, 0, 0, 0]);
 });
@@ -181,7 +183,7 @@ it('refuses damaged and manipulated files without leaving anything behind', asyn
     'not a zip': Buffer.from('hello'),
     truncated: file.subarray(0, file.length / 2),
     'other zip': await zip(new Map([['readme.txt', Buffer.from('hi')]])),
-    'newer version': await zip(manifest((m) => (m.version = 6))),
+    'newer version': await zip(manifest((m) => (m.version = 7))),
     'image path': await zip(manifest((m) => (m.assets[0].id = '../../evil'))),
     'no DM': await zip(manifest((m) => (m.campaign.seats = m.campaign.seats.filter((s: any) => s.role !== 'dm')))),
     'missing map': await zip(manifest((m) => (m.assets = m.assets.filter((a: any) => a.kind !== 'map')))),

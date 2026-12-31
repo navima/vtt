@@ -1,5 +1,5 @@
 import {
-  MAX_CELLS, MAX_CORNERS, newId, segmentDistance, simplifyStroke, strokeDistance, pathBlocked, pathDistance, rulerLength, rulerRoute, groundGrid, templateCells, templateEnd, templateOutline, terrainCost, terrainGrid, type Drawing, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Template, type TerrainLevel, type Token, type Wall,
+  MAX_CELLS, MAX_CORNERS, newId, segmentDistance, simplifyStroke, strokeDistance, pathBlocked, pathDistance, rulerLength, rulerRoute, groundGrid, templateCells, templateEnd, templateOutline, seesStats, statsSummary, terrainCost, terrainGrid, type Drawing, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Template, type TerrainLevel, type Token, type TokenStats, type Wall,
 } from '@vtt/shared';
 import { BufferImageSource, ColorMatrixFilter, Container, Graphics, Sprite, Text, type Texture, type WebGLRenderer } from 'pixi.js';
 import { Pictures } from './art';
@@ -147,6 +147,11 @@ const NOTE_FONT = 40;
 /** The same for the height of flying tokens. */
 const HEIGHT_CELLS = 0.28;
 const HEIGHT_PIXELS = 11;
+/** Health bars, as shares of the size of their token. */
+const BAR_WIDTH = 0.8;
+const BAR_HEIGHT = 0.1;
+/** From the middle of the token to the middle of the bar. */
+const BAR_PLACE = 0.42;
 
 export class MapView {
   tool: Tool = 'select';
@@ -205,6 +210,8 @@ export class MapView {
   private readonly tokens = new Container();
   /** Heights of tokens above the ground. */
   private readonly heights = new Container();
+  /** Health of tokens. */
+  private readonly bars = new Container();
   private readonly dmLayer = new Container();
   private readonly dmWalls = new Graphics();
   private readonly dmLights = new Container();
@@ -217,6 +224,9 @@ export class MapView {
   private readonly overlay = new Graphics();
   private readonly tokenSprites = new Map<string, Sprite>();
   private readonly heightTexts = new Map<string, Text>();
+  private readonly healthBars = new Map<string, Graphics>();
+  /** What each of them shows. */
+  private readonly drawnBars = new WeakMap<Graphics, TokenStats>();
   private readonly objectSprites = new Map<string, Sprite>();
   private readonly lightSprites = new Map<string, Sprite>();
   private readonly noteTexts = new Map<string, Text>();
@@ -279,7 +289,7 @@ export class MapView {
     desaturate.desaturate();
     this.greyTokens.filters = [desaturate];
     this.dmLayer.addChild(this.dmWalls, this.dmLights, this.dmNotes);
-    this.world.addChild(this.arrival, this.drawingLayer, this.greyTokens, this.tokens, this.dmLayer, this.strokeLayer, this.overlay, this.heights, this.labels);
+    this.world.addChild(this.arrival, this.drawingLayer, this.greyTokens, this.tokens, this.dmLayer, this.strokeLayer, this.overlay, this.bars, this.heights, this.labels);
     this.screenRoot.addChild(this.fog.composite, this.world);
 
     this.openScene = game.scene.id;
@@ -814,6 +824,11 @@ export class MapView {
     this.syncSprites(this.heightTexts, [...scene.tokens.values()].filter((t) => t.elevation), (t, s) => {
       s.text = `↑ ${this.length(t.elevation!)}`;
     }, this.heights, heightText);
+    this.syncSprites(this.healthBars, [...scene.tokens.values()].filter((t) => t.stats?.maxHp && t.stats.hp !== null && this.seesStats(t)), (t, g) => {
+      if (this.drawnBars.get(g) === t.stats) return;
+      this.drawnBars.set(g, t.stats!);
+      healthBar(g, t.stats!);
+    }, this.bars, () => new Graphics());
     // New sprites are appended, but one that changed layers must not end up above the others.
     this.sortTokens();
     this.greyTokens.visible = this.greyTokens.children.length > 0;
@@ -871,6 +886,11 @@ export class MapView {
     }
   }
 
+  private seesStats(t: Token): boolean {
+    const { role, seat, campaign } = this.game;
+    return seesStats(role, seat, campaign, t);
+  }
+
   private sortTokens() {
     for (const layer of [this.tokens, this.greyTokens]) {
       const wanted: Sprite[] = [];
@@ -889,6 +909,12 @@ export class MapView {
       const at = this.drag?.kind === 'token' && this.drag.id === t.id ? this.drag : this.previews.get(t.id) ?? t;
       s.position.set(at.x, at.y);
       s.visible = at.x + t.size > view.x && at.y + t.size > view.y && at.x - t.size < view.x + view.width && at.y - t.size < view.y + view.height;
+      const bar = this.healthBars.get(t.id);
+      if (bar) {
+        bar.visible = s.visible && s.renderable;
+        bar.position.set(at.x, at.y + t.size * BAR_PLACE);
+        bar.scale.set(t.size);
+      }
       const height = this.heightTexts.get(t.id);
       if (!height) continue;
       height.visible = s.visible && s.renderable;
@@ -1642,6 +1668,26 @@ export class MapView {
     return this.snapPoint(this.snaps(free) ? [Math.round(x * step) / step, Math.round(y * step) / step] : [x, y], 0, true);
   }
 
+  /**
+   * Where something of this size lands when it is dropped at this place of the page, or null if that is not on the map.
+   * Also where it is then seen on the page and how large, in CSS pixels.
+   */
+  dropAt(pageX: number, pageY: number, size: number, free: boolean): { at: Point; x: number; y: number; pixels: number } | null {
+    if (document.elementFromPoint(pageX, pageY) !== this.canvas) return null;
+    const { cols, rows } = this.game.scene, { camera: c } = this;
+    const r = this.canvas.getBoundingClientRect(), k = this.width / r.width;
+    const x = ((pageX - r.left) * k) / c.scale + c.x, y = ((pageY - r.top) * k) / c.scale + c.y;
+    if (x < 0 || y < 0 || x > cols || y > rows) return null;
+    const at = this.snapPoint([x, y], size, free || this.free);
+    return { at, x: ((at[0] - c.x) * c.scale) / k + r.left, y: ((at[1] - c.y) * c.scale) / k + r.top, pixels: (size * c.scale) / k };
+  }
+
+  /** The place for something of this size in the middle of what can be seen of the map. */
+  middle(size: number): Point {
+    const { left, right, top, bottom } = this.freeArea, { camera: c } = this;
+    return this.snapPoint([(left + right) / 2 / c.scale + c.x, (top + bottom) / 2 / c.scale + c.y], size, this.free);
+  }
+
   /** Middle of the cells something of this size covers, kept on the map. */
   private snapPoint([x, y]: Point, size: number, free: boolean): Point {
     const { cols, rows } = this.game.scene;
@@ -1819,7 +1865,10 @@ export class MapView {
       return at[0] >= 0 && at[1] >= 0 && at[0] < scene.cols && at[1] < scene.rows ? this.length(groundGrid(scene)[Math.floor(at[1]) * scene.cols + Math.floor(at[0])]!) : null;
     }
     const token = this.tokenAt(at);
-    if (token) return token.name || null;
+    if (token) {
+      const stats = token.stats && this.seesStats(token) ? statsSummary(token.stats) : null;
+      return [token.name, stats].filter(Boolean).join(' · ') || null;
+    }
     const object = this.objectAt(at);
     if (!object) return null;
     return this.game.role === 'dm' || (!object.hidden && this.game.exploration.isExplored(object.x, object.y)) ? object.name || null : null;
@@ -1887,6 +1936,15 @@ function cellTexture(cells: Uint8Array, cols: number, rows: number): BufferImage
 
 function paintColour(paint: Paint): number {
   return paint.type === 'terrain.painted' ? TERRAIN_COLOURS[paint.level] : GROUND_COLOURS[Math.sign(paint.height) as -1 | 0 | 1];
+}
+
+/** Drawn for a token of one cell, with the middle at 0. */
+function healthBar(g: Graphics, { hp, maxHp, tempHp }: TokenStats) {
+  const share = Math.min(1, hp! / maxHp!), left = -BAR_WIDTH / 2, top = -BAR_HEIGHT / 2, rim = 0.02;
+  g.clear().rect(left - rim, top - rim, BAR_WIDTH + rim * 2, BAR_HEIGHT + rim * 2).fill(0x101014);
+  if (share) g.rect(left, top, BAR_WIDTH * share, BAR_HEIGHT).fill(share > 0.5 ? 0x4fbf67 : share > 0.25 ? 0xf2b840 : 0xe5484d);
+  // Temporary hit points lie on top, as a share of the same maximum.
+  if (tempHp) g.rect(left, top, BAR_WIDTH * Math.min(1, tempHp / maxHp!), BAR_HEIGHT * 0.4).fill(0x5ac8ff);
 }
 
 /** Hangs below its token, clear of the ring that marks a selection or turn. */

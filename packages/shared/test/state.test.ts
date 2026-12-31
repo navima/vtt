@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_GRID, DEMO_SCENE, ExplorationTracker, MAX_DRAWING_POINTS, NO_INITIATIVE, advance, applyCampaignEvent, applyEvent, arrivalPlaces, copyScene, createTestScene,
+  DEFAULT_GRID, DEMO_SCENE, ExplorationTracker, MAX_DRAWING_POINTS, NO_INITIATIVE, NO_STATS, damage, heal, nextName, placePrefab, prefabOf, seesStats, statsSummary, withMaximum, advance, applyCampaignEvent, applyEvent, arrivalPlaces, copyScene, createTestScene,
   decodeExplored, encodeExplored, fromBase64, gridDistance, mapCells, packScene, random, removeEntries, reorderTie, saveEntry, sceneChecksum,
   paintTerrain, pathDistance, rulerLength, terrainCost, templateCells, segmentDistance, simplifyStroke, strokeDistance, templateEnd, toBase64, unpackScene, type CampaignState, type InitiativeEntry, type RuleSet, type Ruler, type SceneEvent,
 } from '../src/index';
@@ -36,11 +36,71 @@ describe('initiative', () => {
   it('drops the entry and grants of a deleted token', () => {
     const campaign: CampaignState = {
       id: 'c', name: 'c', activeScene: 's', nextScene: null, ruleSet: 'dnd5e', playerMovement: true, seats: new Map(), scenes: [],
-      grants: new Map([['t', ['p']], ['u', ['p']]]), initiative: { ...saveEntry(three, entry('t', 9, { token: 't' })), current: 't' },
+      grants: new Map([['t', ['p']], ['u', ['p']]]), initiative: { ...saveEntry(three, entry('t', 9, { token: 't' })), current: 't' }, prefabs: new Map(),
     };
     const next = applyCampaignEvent(campaign, { type: 'tokens.forgotten', ids: ['t'] });
     expect([...next.grants.keys()]).toEqual(['u']);
     expect(next.initiative.current).toBe('a');
+  });
+});
+
+describe('stats', () => {
+  const stats = { ...NO_STATS, hp: 10, maxHp: 12, tempHp: 3, ac: 15 };
+
+  it('takes temporary hit points first and stays between 0 and the maximum', () => {
+    expect(damage(stats, 2)).toMatchObject({ hp: 10, tempHp: 1 });
+    expect(damage(stats, 5)).toMatchObject({ hp: 8, tempHp: 0 });
+    expect(damage(stats, 99)).toMatchObject({ hp: 0, tempHp: 0 });
+    expect(heal(stats, 1)).toMatchObject({ hp: 11, tempHp: 3 });
+    expect(heal(stats, 99).hp).toBe(12);
+    expect(heal({ ...stats, hp: 20 }, 5).hp).toBe(20);
+    expect(damage(NO_STATS, 5)).toEqual(NO_STATS);
+  });
+
+  it('keeps the unhurt unhurt when the maximum changes', () => {
+    expect(withMaximum(NO_STATS, 7)).toMatchObject({ hp: 7, maxHp: 7 });
+    expect(withMaximum({ ...stats, hp: 12 }, 20)).toMatchObject({ hp: 20, maxHp: 20 });
+    expect(withMaximum(stats, 20)).toMatchObject({ hp: 10, maxHp: 20 });
+    expect(withMaximum(stats, null)).toMatchObject({ hp: 10, maxHp: null });
+  });
+
+  it('sums up what is known', () => {
+    expect(statsSummary(stats)).toBe('10/12 + 3 HP · AC 15');
+    expect(statsSummary(NO_STATS)).toBeNull();
+  });
+
+  it('are shown to players for the party and their own tokens only', () => {
+    const [hero, ...others] = [...demo.tokens.values()].sort((a, b) => Number(b.viewer) - Number(a.viewer));
+    const creature = others.find((t) => !t.viewer)!;
+    const campaign = { grants: new Map([[creature.id, ['alice']]]) } as unknown as CampaignState;
+    expect(seesStats('spectator', 's', campaign, hero!)).toBe(true);
+    expect(['alice', 'bob'].map((seat) => seesStats('player', seat, campaign, creature))).toEqual([true, false]);
+    expect(seesStats('dm', 'dm', campaign, creature)).toBe(true);
+  });
+});
+
+describe('prefabs', () => {
+  it('number their copies', () => {
+    const named = (...names: string[]) => names.map((name) => ({ name }));
+    expect(nextName('Goblin', named('Goblin Boss 7'))).toBe('Goblin');
+    expect(nextName('Goblin', named('Goblin'))).toBe('Goblin 2');
+    expect(nextName('Goblin 2', named('Goblin 2', 'Goblin 5'))).toBe('Goblin 6');
+    expect(nextName('', named(''))).toBe('');
+    expect(nextName('x'.repeat(80), named('x'.repeat(80)))).toHaveLength(80);
+  });
+
+  it('carry everything but the place, and start unhurt', () => {
+    const [token] = demo.tokens.values();
+    let scene = applyEvent(demo, { type: 'item.changed', kind: 'tokens', id: token!.id, change: { name: 'Goblin 3', stats: { ...NO_STATS, hp: 2, maxHp: 7, tempHp: 4, ac: 13, saves: { dex: 2 } } } });
+    scene = applyEvent(scene, { type: 'items.removed', kind: 'lights', ids: [...scene.lights.values()].filter((l) => l.carrier === token!.id).map((l) => l.id) });
+    scene = applyEvent(scene, { type: 'items.added', kind: 'lights', items: [{ id: 'torch', x: 0, y: 0, carrier: token!.id, bright: 4, low: 8, on: true }] });
+    const prefab = prefabOf(scene, token!.id)!;
+    expect(prefab).toMatchObject({ kind: 'tokens', light: { bright: 4, low: 8, on: true }, item: { name: 'Goblin', stats: { hp: 7, maxHp: 7, tempHp: 0, ac: 13, saves: { dex: 2 } } } });
+    expect(prefab.item).not.toHaveProperty('x');
+    const after = placePrefab(prefab, [3.5, 4.5], scene, 'copy').reduce(applyEvent, scene);
+    expect(after.tokens.get('copy')).toMatchObject({ name: 'Goblin 4', x: 3.5, y: 4.5, size: token!.size });
+    expect([...after.lights.values()].filter((l) => l.carrier === 'copy')).toMatchObject([{ bright: 4, low: 8, on: true }]);
+    expect(prefabOf(scene, 'nothing')).toBeNull();
   });
 });
 

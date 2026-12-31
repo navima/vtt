@@ -84,6 +84,27 @@ function hue(name: string): number {
   return h;
 }
 
+type Piece = 'tokens' | 'objects';
+
+/** A picture that is not uploaded: a built-in one, or one made from the name. */
+function draw(kind: Piece, image: string | null, name: string): HTMLCanvasElement {
+  if (image === null) return kind === 'tokens' ? disc(`hsl(${hue(name)} 45% 38%)`, '#1d1714', initials(name)) : objectArt(1, initials(name));
+  const i = Number(image.slice(4));
+  return kind === 'tokens' ? tokenArt(i) : objectArt(i % OBJECT_ART);
+}
+
+const urls = new Map<string, string>();
+/** The same picture as on the map, for use in the page. */
+export function pictureUrl(kind: Piece, image: string | null, name: string): string {
+  if (image && !image.startsWith('art:')) return `/assets/${image}.webp`;
+  const key = `${kind}/${image ?? `name:${name}`}`;
+  const known = urls.get(key);
+  if (known) return known;
+  const url = draw(kind, image, name).toDataURL();
+  urls.set(key, url);
+  return url;
+}
+
 /** Textures for tokens, objects and lights, made or loaded when first needed. */
 export class Pictures {
   readonly light = texture(lightArt());
@@ -92,16 +113,13 @@ export class Pictures {
 
   constructor(private readonly onLoad: () => void) {}
 
-  get(kind: 'tokens' | 'objects', image: string | null, name: string): Texture {
+  get(kind: Piece, image: string | null, name: string): Texture {
     const own = `${kind}/${image ?? `name:${name}`}`;
     const known = this.textures.get(own);
     if (known) return known;
     let made: Texture;
-    if (image === null) {
-      made = texture(kind === 'tokens' ? disc(`hsl(${hue(name)} 45% 38%)`, '#1d1714', initials(name)) : objectArt(1, initials(name)));
-    } else if (image.startsWith('art:')) {
-      const i = Number(image.slice(4));
-      made = texture(kind === 'tokens' ? tokenArt(i) : objectArt(i % OBJECT_ART));
+    if (image === null || image.startsWith('art:')) {
+      made = texture(draw(kind, image, name));
     } else {
       // Until the picture has arrived, the one made from the name stands in.
       if (!this.missing.has(own)) this.load(own, image);

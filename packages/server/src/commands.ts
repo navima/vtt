@@ -12,6 +12,8 @@ export class Rejection extends Error {}
 const LIMITS: Record<ItemKind, number> = { walls: 5000, tokens: 1000, objects: 1000, lights: 200, notes: 1000, drawings: 1000 };
 const MAX_SCENES = 200;
 const MAX_SEATS = 50;
+/** They are stored and sent together with the campaign. */
+const MAX_PREFABS = 300;
 const BLANK_CELLS = 30;
 
 export type DraftEvent = { scene: string; event: SceneEvent } | { scene: null; event: CampaignEvent };
@@ -251,6 +253,13 @@ export function handleCommand(draft: Draft, seat: Seat, command: Command, store:
       return initiative(advance(campaign.initiative, command.by));
     case 'initiative.clear':
       return initiative(NO_INITIATIVE);
+    case 'prefab.save':
+      if (!campaign.prefabs.has(command.prefab.id) && campaign.prefabs.size >= MAX_PREFABS) throw new Rejection(`A campaign can have at most ${MAX_PREFABS} prefabs`);
+      draft.inCampaign({ type: 'prefab.saved', prefab: command.prefab });
+      return;
+    case 'prefab.remove':
+      if (campaign.prefabs.has(command.id)) draft.inCampaign({ type: 'prefab.removed', id: command.id });
+      return;
     case 'strokes.clear':
       draft.clearStrokes = true;
       return;

@@ -469,7 +469,7 @@ describe('exploration', () => {
 describe('movement', () => {
   const campaign: CampaignState = {
     id: 'c', name: 'c', activeScene: 's', nextScene: null, ruleSet: 'dnd5e', playerMovement: true, grants: new Map([['a', ['alice']]]),
-    seats: new Map(), scenes: [], initiative: NO_INITIATIVE,
+    seats: new Map(), scenes: [], initiative: NO_INITIATIVE, prefabs: new Map(),
   };
 
   it('requires a grant and the movement switch for players', () => {

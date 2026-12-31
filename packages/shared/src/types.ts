@@ -17,6 +17,22 @@ export interface Wall {
   readonly hidden: boolean;
 }
 
+export type Save = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha' | 'fort' | 'ref' | 'will';
+
+/** Numbers for the table to look up. The program applies no rules to them. Null means not known. */
+export interface TokenStats {
+  readonly hp: number | null;
+  readonly maxHp: number | null;
+  readonly tempHp: number;
+  readonly ac: number | null;
+  /** In the unit of the grid. */
+  readonly speed: number | null;
+  /** What others roll against to go unnoticed. */
+  readonly perception: number | null;
+  /** Modifiers. Those of the other rule set are kept, but not shown. */
+  readonly saves: Readonly<Partial<Record<Save, number>>>;
+}
+
 export interface Token {
   readonly id: string;
   readonly name: string;
@@ -36,6 +52,8 @@ export interface Token {
   readonly hidden: boolean;
   /** Height above the ground, for example of a flying creature. Missing means none. */
   readonly elevation?: number;
+  /** Missing means that none are known. */
+  readonly stats?: TokenStats;
 }
 
 export interface MapObject {
@@ -182,6 +200,16 @@ export interface Seat {
   readonly muted: boolean;
 }
 
+/** A token or object to make copies of. Its item has everything but a place. */
+export type Prefab = {
+  readonly id: string;
+  /** What it carries. */
+  readonly light: Pick<Light, 'bright' | 'low' | 'on'> | null;
+} & (
+  | { readonly kind: 'tokens'; readonly item: Omit<Token, 'id' | 'x' | 'y'> }
+  | { readonly kind: 'objects'; readonly item: Omit<MapObject, 'id' | 'x' | 'y'> }
+);
+
 export interface SceneInfo {
   readonly id: string;
   readonly name: string;
@@ -217,6 +245,7 @@ export interface CampaignState {
   /** In the DM's order. */
   readonly scenes: readonly SceneInfo[];
   readonly initiative: Initiative;
+  readonly prefabs: ReadonlyMap<string, Prefab>;
 }
 
 export type CampaignSettings = Pick<CampaignState, 'name' | 'ruleSet' | 'playerMovement' | 'nextScene'>;
@@ -230,4 +259,6 @@ export type CampaignEvent =
   | { type: 'tokens.forgotten'; ids: readonly string[] }
   | { type: 'scenes.listed'; scenes: readonly SceneInfo[] }
   | { type: 'scene.activated'; id: string }
-  | { type: 'initiative.changed'; initiative: Initiative };
+  | { type: 'initiative.changed'; initiative: Initiative }
+  | { type: 'prefab.saved'; prefab: Prefab }
+  | { type: 'prefab.removed'; id: string };

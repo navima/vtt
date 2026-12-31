@@ -1,11 +1,11 @@
 import type {
-  CampaignEvent, CampaignSettings, CampaignState, Grid, InitiativeEntry, ItemKind, Level, MapImage, Point, Role, RuleSet, SceneEdit, SceneEvent, SceneState, Seat,
+  CampaignEvent, CampaignSettings, CampaignState, Grid, InitiativeEntry, ItemKind, Level, MapImage, Point, Prefab, Role, RuleSet, SceneEdit, SceneEvent, SceneState, Seat,
 } from './types.ts';
 
 /** Maps travel as lists, which also keeps their order. */
 type Wire<T, K extends keyof T> = Omit<T, K> & { [P in K]: T[P] extends ReadonlyMap<string, infer V> ? readonly V[] : never };
 export type WireScene = Wire<SceneState, ItemKind>;
-export type WireCampaign = Omit<Wire<CampaignState, 'seats'>, 'grants'> & { grants: readonly (readonly [string, readonly string[]])[] };
+export type WireCampaign = Omit<Wire<CampaignState, 'seats' | 'prefabs'>, 'grants'> & { grants: readonly (readonly [string, readonly string[]])[] };
 
 export function packScene(s: SceneState): WireScene {
   return {
@@ -24,11 +24,11 @@ export function unpackScene(s: WireScene): SceneState {
 }
 
 export function packCampaign(c: CampaignState): WireCampaign {
-  return { ...c, seats: [...c.seats.values()], grants: [...c.grants] };
+  return { ...c, seats: [...c.seats.values()], grants: [...c.grants], prefabs: [...c.prefabs.values()] };
 }
 
 export function unpackCampaign(c: WireCampaign): CampaignState {
-  return { ...c, seats: byId(c.seats), grants: new Map(c.grants) };
+  return { ...c, seats: byId(c.seats), grants: new Map(c.grants), prefabs: byId(c.prefabs) };
 }
 
 /** Fingerprint for detecting that a client has drifted from the server. */
@@ -68,6 +68,9 @@ export type Command =
   | { type: 'initiative.reorder'; id: string; by: 1 | -1 }
   | { type: 'initiative.advance'; by: 1 | -1 }
   | { type: 'initiative.clear' }
+  /** Adds it, or replaces the one with the same ID. */
+  | { type: 'prefab.save'; prefab: Prefab }
+  | { type: 'prefab.remove'; id: string }
   | { type: 'strokes.clear' };
 
 export interface CommandResult {

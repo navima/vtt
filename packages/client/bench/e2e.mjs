@@ -481,6 +481,75 @@ try {
   await dm.keyboard.press('Delete');
   await until('and deleted', dm, () => game.scene.notes.size === 0 && view.noteTexts.size === 0);
 
+  // Stats: shown to players for the party, not for creatures
+  await dm.keyboard.press('Escape');
+  await click(dm, 6.5, 9.5);
+  const enter = async (label, value) => { const f = dm.getByLabel(label, { exact: true }); await f.fill(value); await f.press('Enter'); };
+  await enter('Maximum', '20');
+  await enter('AC', '16');
+  await enter('Dex', '3');
+  await dm.getByLabel('Amount of damage or healing').fill('8');
+  await dm.getByLabel('Amount of damage or healing').press('Enter');
+  const miraStats = () => { const { hp, maxHp, ac, saves } = [...game.scene.tokens.values()].find((t) => t.name === 'Mira').stats ?? {}; return `${hp} ${maxHp} ${ac} ${saves?.dex}`; };
+  await until('stats and damage reach the player', player, `(${miraStats})() === '12 20 16 3'`);
+  await until('who sees a health bar', player, () => view.healthBars.size === 1 && [...view.healthBars.values()][0].visible);
+  await dm.evaluate(() => document.activeElement.blur());
+  await player.keyboard.press('Escape');
+  await player.mouse.move(...(await at(player, 6.4, 9.4)));
+  await until('and the numbers', player, () => document.querySelector('.tip')?.textContent === 'Mira · 12/20 HP · AC 16');
+  await shot(dm, 'e2e-9-stats-dm');
+  await shot(player, 'e2e-9-stats-player');
+
+  // Prefabs: made in the drawer, dragged onto the map
+  await dm.keyboard.press('Escape');
+  await dm.keyboard.press('b');
+  const drawer = dm.getByRole('region', { name: 'Prefabs' });
+  await drawer.getByRole('button', { name: 'New token' }).click();
+  // Without waiting for an answer in between.
+  for (const [label, value] of [['Name', 'Goblin'], ['Maximum', '7'], ['AC', '15']]) { const f = drawer.getByLabel(label, { exact: true }); await f.fill(value); await f.press('Enter'); }
+  await until('a prefab is made', dm, () => [...game.campaign.prefabs.values()].some((p) => p.item.name === 'Goblin' && p.item.stats?.hp === 7 && p.item.stats.ac === 15));
+  await shot(dm, 'e2e-9-prefab-edit');
+  await drawer.getByRole('button', { name: '‹ Prefabs' }).click();
+  const goblins = () => [...game.scene.tokens.values()].filter((t) => t.name.startsWith('Goblin'));
+  const card = drawer.getByRole('button', { name: /^Goblin/ });
+  const carry = async (x, y) => {
+    const b = await card.boundingBox();
+    await dm.mouse.move(b.x + 20, b.y + 20);
+    await dm.mouse.down();
+    await dm.mouse.move(...(await at(dm, x, y)), { steps: 6 });
+  };
+  await carry(8.4, 9.6);
+  check('a dragged prefab snaps to the cell', await dm.evaluate(([x, y]) => { const r = document.querySelector('.ghost').getBoundingClientRect(); return Math.abs(r.x + r.width / 2 - x) < 1 && Math.abs(r.y + r.height / 2 - y) < 1; }, await at(dm, 8.5, 9.5)));
+  await shot(dm, 'e2e-9-prefab-drag');
+  await dm.mouse.up();
+  await until('and becomes a token for everyone', player, `(${goblins})().map((t) => [t.name, t.x, t.y, t.stats.hp].join()).join(' ') === 'Goblin,8.5,9.5,7'`);
+  await carry(8.5, 8.5);
+  await dm.mouse.up();
+  await until('a second copy gets a number', player, `(${goblins})().map((t) => t.name).join() === 'Goblin,Goblin 2'`);
+  await carry(9.5, 9.5);
+  await dm.keyboard.press('Escape');
+  await dm.mouse.up();
+  await carry(40, 9.5);
+  await dm.mouse.up();
+  await dm.waitForTimeout(150);
+  check('nothing is placed after Esc or beside the map', await dm.evaluate(`(${goblins})().length === 2 && !document.querySelector('.ghost')`));
+  check('and dragging does not open the prefab', await card.isVisible());
+  await until('players get no health bar for creatures', player, () => view.healthBars.size === 1);
+  await until('but the DM does', dm, () => view.healthBars.size === 3);
+  await dm.evaluate(() => { view.selection.clear(); for (const t of game.scene.tokens.values()) if (t.name.startsWith('Goblin')) view.select(t.id, true); });
+  await dm.getByLabel('Amount of damage or healing').fill('5');
+  await button(dm, 'Damage').click();
+  await until('damage applies to all selected', player, `(${goblins})().every((t) => t.stats.hp === 2)`);
+  await shot(dm, 'e2e-9-prefab-placed');
+  await dm.evaluate(() => { document.activeElement.blur(); view.deleteSelection(); });
+  await click(dm, chest.x, chest.y);
+  await button(dm, 'Save as prefab').click();
+  await until('an object on the map is saved as a prefab', dm, () => [...game.campaign.prefabs.values()].some((p) => p.kind === 'objects'));
+  check('players have no drawer', (await button(player, /^Prefabs/).count()) === 0);
+  await dm.keyboard.press('Escape');
+  await dm.evaluate(() => document.activeElement.blur());
+  await dm.keyboard.press('b');
+
   // Touchscreen: the DM on a phone
   const phone = await open('phone', `${origin}/join#${store.createInvite(store.dmSeat(campaign))}`, { viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await phone.evaluate(() => view.centreOn(7.5, 7.5, 50));
@@ -586,6 +655,17 @@ try {
   await until('several things are selected by dragging', phone, () => view.selection.size === 2);
   await phone.evaluate(() => view.deleteSelection());
   await until('and the walls are gone again', player, (n) => game.scene.walls.size === n, walls);
+  await phone.evaluate(() => view.centreOn(7.5, 11, 50));
+  await button(phone, /^Prefabs/).tap();
+  const goblin = await phone.getByRole('region', { name: 'Prefabs' }).getByRole('button', { name: /^Goblin/ }).boundingBox();
+  const held = [goblin.x + 20, goblin.y + 20], target = await spot(8.5, 8.5);
+  await shot(phone, 'e2e-12-phone-prefabs');
+  await fingers('touchStart', held);
+  for (let i = 1; i <= 6; i++) await fingers('touchMove', held.map((v, k) => v + ((target[k] - v) * i) / 6));
+  await fingers('touchEnd');
+  await until('a finger drags a prefab onto the map', phone, () => [...game.scene.tokens.values()].some((t) => t.name === 'Goblin' && t.x === 8.5 && t.y === 8.5));
+  await phone.evaluate(() => view.deleteSelection());
+  await button(phone, /^Prefabs/).tap();
   await button(phone, 'Show panel').tap();
   await shot(phone, 'e2e-12-phone-panel');
   check('the panel fits its content', await phone.evaluate(() => [...document.querySelectorAll('aside section')].every((s) => s.scrollWidth <= s.clientWidth)));

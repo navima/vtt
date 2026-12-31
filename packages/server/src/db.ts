@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import {
-  DEMO_SCENE, ITEM_KINDS, NO_INITIATIVE, copyScene, createTestScene, newId, type CampaignState, type ItemKind, type Role, type SceneState, type Seat,
+  DEMO_SCENE, ITEM_KINDS, NO_INITIATIVE, copyScene, createTestScene, newId, type CampaignState, type ItemKind, type Prefab, type Role, type SceneState, type Seat,
   type UploadedImage,
 } from '@vtt/shared';
 
@@ -93,7 +93,7 @@ export class Store {
     ];
     this.addCampaign({
       id, name, activeScene: scene.id, nextScene: null, ruleSet: 'dnd5e', playerMovement: true, grants: new Map(),
-      seats: new Map(seats.map((s) => [s.id, s])), scenes: [{ id: scene.id, name: scene.name, map: scene.map }], initiative: NO_INITIATIVE,
+      seats: new Map(seats.map((s) => [s.id, s])), scenes: [{ id: scene.id, name: scene.name, map: scene.map }], initiative: NO_INITIATIVE, prefabs: new Map(),
     }, [{ scene, explored: null }]);
     return id;
   }
@@ -116,12 +116,13 @@ export class Store {
     if (!row) return null;
     const seats = (this.db.prepare('SELECT data FROM seat WHERE campaign = ? ORDER BY rowid').all(id) as { data: string }[]).map((s) => JSON.parse(s.data) as Seat);
     const data = JSON.parse(row.data);
-    return { ...data, grants: new Map(data.grants), seats: new Map(seats.map((s) => [s.id, s])) };
+    const prefabs = (data.prefabs ?? []) as Prefab[];
+    return { ...data, grants: new Map(data.grants), seats: new Map(seats.map((s) => [s.id, s])), prefabs: new Map(prefabs.map((p) => [p.id, p])) };
   }
 
   saveCampaign(c: CampaignState, before?: CampaignState) {
     const { seats, ...rest } = c;
-    this.db.prepare('UPDATE campaign SET data = ? WHERE id = ?').run(JSON.stringify({ ...rest, grants: [...c.grants] }), c.id);
+    this.db.prepare('UPDATE campaign SET data = ? WHERE id = ?').run(JSON.stringify({ ...rest, grants: [...c.grants], prefabs: [...c.prefabs.values()] }), c.id);
     if (before?.seats === seats) return;
     for (const s of seats.values()) {
       if (before?.seats.get(s.id) === s) continue;

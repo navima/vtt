@@ -65,7 +65,7 @@ This also works while the server runs. To restore, stop the server and use the c
 
 ### Moving a campaign
 
-In the DM's "Scenes" panel, under "Campaign", **Export** saves the campaign as a zip file: scenes, explored areas, images, seats, token grants and initiative. **Import…** adds such a file as a new campaign, on the same or another server, and makes you its DM. Existing campaigns are not changed. Invite links and logins are not in the file, so create new links for the players under "People". The file contains hidden things and DM notes.
+In the DM's "Scenes" panel, under "Campaign", **Export** saves the campaign as a zip file: scenes, explored areas, images, seats, token grants, initiative and prefabs. **Import…** adds such a file as a new campaign, on the same or another server, and makes you its DM. Existing campaigns are not changed. Invite links and logins are not in the file, so create new links for the players under "People". The file contains hidden things and DM notes.
 
 ### More campaigns
 
@@ -76,8 +76,8 @@ In the DM's "Scenes" panel, under "Campaign", **Export** saves the campaign as a
 1. **People:** enter a player's name and send them the link that appears. Create a link for spectators if you want any.
 2. **Scenes:** choose "New from image…". Set the cell size and offset until the grid matches the picture, then the ambient light.
 3. Draw the **walls** (W) from corner to corner. Doors and windows are types of wall. Corners snap to the grid and to other walls; turn off Snap, or hold Alt, to place them freely.
-4. Place **tokens** (T). For each character, turn on "Party member", set its senses and choose who may move it.
-5. Place **lights** (L) and **objects** (O). Objects start hidden; press H to reveal them.
+4. Place **tokens** (T). For each character, turn on "Party member", set its senses and choose who may move it. Hit points, AC, speed, Perception and saving throws are optional. With a maximum of hit points, a token gets a health bar. Players see the bar, hit points and AC of party members and of tokens they may move, not of other creatures.
+5. Place **lights** (L) and **objects** (O). Objects start hidden; press H to reveal them. For creatures and things you need more than once, open the **prefabs** (B): make a token or object there, or select one on the map and choose "Save as prefab", then drag its picture onto the map as often as you like. Prefabs belong to the campaign, so they are there on every scene.
 6. Write **notes** (A) on the map, such as the DC of a lock or trap. Players never see them. Drag a note to move it, click it to change the text.
 7. Mark difficult **terrain** (G) with the brush, or as an area from corner to corner. Players see it where they have explored.
 8. Set the **elevation** (Z) of hills, balconies and pits, in cells. Creatures cannot see onto ground as high as their eyes or higher, or past it, and light does not reach it either. For creatures that fly, set "Height above the ground" after selecting the token.
@@ -126,6 +126,8 @@ For the DM:
 | G | Terrain: difficult costs one cell more to enter, greater difficult two. "Normal" removes it |
 | Z | Elevation: give the ground a height, with the brush or as an area. Colours show what is high (orange) and low (blue); point at a cell to see its height |
 | X | The eraser also removes walls, doors and windows. One drag erases either walls or drawings, whichever it touches first |
+| B | Prefabs: drag one onto the map to place a copy. Alt bypasses snapping, Esc cancels |
+| Enter an amount, then Damage or Heal | Changes the hit points of all selected tokens that have any. Temporary hit points go first |
 | H, Delete | Hide or reveal, delete the selection |
 | M | Player movement on or off |
 | N | Next turn |

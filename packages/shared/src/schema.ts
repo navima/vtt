@@ -3,7 +3,7 @@ import { GROUND_STEP, MAX_GROUND, MAX_GROUND_RUNS } from './elevation.ts';
 import { MAX_CELLS } from './layout.ts';
 import { MAX_CORNERS, MAX_DRAWING_POINTS, MAX_NOTE, type ClientMessage, type Command, type UploadedImage, type WireCampaign, type WireScene } from './protocol.ts';
 import { MAX_TERRAIN_RUNS } from './terrain.ts';
-import type { Drawing, Grid, GroundRun, InitiativeEntry, Light, MapImage, MapObject, Note, SceneEdit, Seat, TerrainRun, Token, Wall } from './types.ts';
+import type { Drawing, Grid, GroundRun, InitiativeEntry, Light, MapImage, MapObject, Note, Prefab, SceneEdit, Seat, TerrainRun, Token, TokenStats, Wall } from './types.ts';
 
 /** Checks everything a client sends, and campaigns that are imported. Only the server needs this, so it is not part of the index. */
 
@@ -35,9 +35,15 @@ const list = <T extends z.ZodType>(item: T, max: number) => z.array(item).max(ma
 const wall = z.strictObject({
   id, x1: wallEnd, y1: wallEnd, x2: wallEnd, y2: wallEnd, kind: z.enum(['wall', 'door', 'window']), open: z.boolean(), hidden: z.boolean(),
 }) satisfies z.ZodType<Wall>;
+const count = z.number().int().min(0).max(9999);
+const modifier = z.number().int().min(-99).max(99).optional();
+const stats = z.strictObject({
+  hp: count.nullable(), maxHp: count.min(1).nullable(), tempHp: count, ac: count.nullable(), speed: count.nullable(), perception: count.nullable(),
+  saves: z.strictObject({ str: modifier, dex: modifier, con: modifier, int: modifier, wis: modifier, cha: modifier, fort: modifier, ref: modifier, will: modifier }),
+}) satisfies z.ZodType<TokenStats>;
 const token = z.strictObject({
   id, name, x: place, y: place, size, rotation, image, viewer: z.boolean(), sight: reach.nullable(), darkvision: reach.nullable(),
-  lowLight: z.boolean(), hidden: z.boolean(), elevation,
+  lowLight: z.boolean(), hidden: z.boolean(), elevation, stats: stats.optional(),
 }) satisfies z.ZodType<Token>;
 const object = z.strictObject({
   id, name, x: place, y: place, size, rotation, image, note: z.string().max(4000), hidden: z.boolean(),
@@ -45,6 +51,12 @@ const object = z.strictObject({
 const light = z.strictObject({
   id, x: place, y: place, carrier: id.nullable(), bright: reach, low: reach, on: z.boolean(), elevation,
 }) satisfies z.ZodType<Light>;
+const placeless = { id: true, x: true, y: true } as const;
+const carried = light.pick({ bright: true, low: true, on: true }).nullable();
+const prefab = z.discriminatedUnion('kind', [
+  z.strictObject({ id, light: carried, kind: z.literal('tokens'), item: token.omit(placeless) }),
+  z.strictObject({ id, light: carried, kind: z.literal('objects'), item: object.omit(placeless) }),
+]) satisfies z.ZodType<Prefab>;
 /** Without visible text, a note could not be found again. */
 const note = z.strictObject({ id, x: place, y: place, text: z.string().max(MAX_NOTE).regex(/\S/) }) satisfies z.ZodType<Note>;
 /** Drawings may reach beyond the map, like walls. A single point would be invisible. */
@@ -117,6 +129,8 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('initiative.reorder'), id, by: step }),
   z.strictObject({ type: z.literal('initiative.advance'), by: step }),
   z.strictObject({ type: z.literal('initiative.clear') }),
+  z.strictObject({ type: z.literal('prefab.save'), prefab }),
+  z.strictObject({ type: z.literal('prefab.remove'), id }),
   z.strictObject({ type: z.literal('strokes.clear') }),
 ]) satisfies z.ZodType<Command>;
 
@@ -135,12 +149,12 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
 // ---- Exported campaigns ----
 
 /** The version goes up when older programs could no longer read the files. */
-export const CAMPAIGN_FORMAT = { format: 'vtt-campaign', version: 5 } as const;
+export const CAMPAIGN_FORMAT = { format: 'vtt-campaign', version: 6 } as const;
 
 export interface CampaignFile {
   format: typeof CAMPAIGN_FORMAT.format;
-  /** Version 1 had no notes, version 2 no permanent drawings, version 3 no terrain, version 4 no elevation. */
-  version: 1 | 2 | 3 | 4 | typeof CAMPAIGN_FORMAT.version;
+  /** Version 1 had no notes, version 2 no permanent drawings, version 3 no terrain, version 4 no elevation, version 5 no stats and prefabs. */
+  version: 1 | 2 | 3 | 4 | 5 | typeof CAMPAIGN_FORMAT.version;
   campaign: WireCampaign;
   assets: readonly UploadedImage[];
 }
@@ -165,7 +179,7 @@ const storedDrawing = drawing.extend({ points: z.array(z.number()).min(4).max(2 
 
 export const campaignFileSchema = z.strictObject({
   format: z.literal(CAMPAIGN_FORMAT.format),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(CAMPAIGN_FORMAT.version)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(CAMPAIGN_FORMAT.version)]),
   campaign: z.strictObject({
     // Names given on the command line can be longer than the 80 characters allowed elsewhere.
     id, name: z.string().trim().min(1), activeScene: id, nextScene: id.nullable(), ruleSet, playerMovement: z.boolean(),
@@ -173,6 +187,7 @@ export const campaignFileSchema = z.strictObject({
     seats: list(seat, 100),
     scenes: list(z.strictObject({ id, name: title, map: mapImage.nullable() }), 1000),
     initiative: z.strictObject({ round: z.number().int(), current: id.nullable(), entries: list(entry, 200) }),
+    prefabs: list(prefab, 1000).default([]),
   }),
   assets: list(z.strictObject({ id: asset, kind: z.enum(['map', 'image']), name: z.string().max(80), width: pixels, height: pixels, levels }), 10_000),
 }) satisfies z.ZodType<CampaignFile>;

@@ -4,7 +4,7 @@ import { join as path } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import { packCampaign, packScene, random, sceneChecksum, type Command, type SceneState, type Token, type UploadedImage } from '@vtt/shared';
+import { NO_STATS, damage, packCampaign, packScene, placePrefab, random, sceneChecksum, type Command, type Prefab, type SceneState, type Token, type UploadedImage } from '@vtt/shared';
 import { startServer } from '../src/app.ts';
 import { Store } from '../src/db.ts';
 import { TestClient, join } from './client.ts';
@@ -306,6 +306,39 @@ describe('permissions', () => {
     await expect(fly(-1)).rejects.toThrow('not valid');
     await spectator.sync();
     expect(spectator.scene.tokens.get(id)!.elevation).toBe(6);
+  });
+
+  it('keeps prefabs, which only the DM can change, and places copies of them', async () => {
+    const { dm, alice, spectator } = await party();
+    const stats = { ...NO_STATS, hp: 7, maxHp: 7, ac: 15, saves: { dex: 2 } };
+    const prefab: Prefab = {
+      id: 'goblin', kind: 'tokens', light: { bright: 4, low: 8, on: true },
+      item: { name: 'Goblin', size: 1, rotation: 0, image: null, viewer: false, sight: null, darkvision: 12, lowLight: false, hidden: false, stats },
+    };
+    await dm.command({ type: 'prefab.save', prefab });
+    for (const c of [alice, spectator]) {
+      await expect(c.command({ type: 'prefab.save', prefab })).rejects.toThrow('Only the DM');
+      await expect(c.command({ type: 'prefab.remove', id: 'goblin' })).rejects.toThrow('Only the DM');
+    }
+    await expect(dm.command({ type: 'prefab.save', prefab: { ...prefab, item: { ...prefab.item, x: 1 } } as Prefab })).rejects.toThrow('not valid');
+    await expect(dm.command({ type: 'prefab.save', prefab: { ...prefab, item: { ...prefab.item, stats: { ...stats, hp: -1 } } } as Prefab })).rejects.toThrow('not valid');
+
+    for (const id of ['g1', 'g2']) await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: placePrefab(prefab, [5.5, 5.5], dm.scene, id) });
+    await alice.sync();
+    expect(['g1', 'g2'].map((id) => alice.scene.tokens.get(id)?.name)).toEqual(['Goblin', 'Goblin 2']);
+    expect([...alice.scene.lights.values()].filter((l) => l.carrier === 'g2').length).toBe(1);
+    // Copies are independent of each other and of the prefab.
+    await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: [{ type: 'item.changed', kind: 'tokens', id: 'g1', change: { stats: damage(stats, 5) } }] });
+    await expect(alice.command({ type: 'scene.edit', scene: alice.scene.id, events: [{ type: 'item.changed', kind: 'tokens', id: 'g1', change: { stats } }] })).rejects.toThrow('Only the DM');
+    await alice.sync();
+    expect(['g1', 'g2'].map((id) => alice.scene.tokens.get(id)?.stats?.hp)).toEqual([2, 7]);
+    expect(sceneChecksum(alice.scene)).toBe(sceneChecksum(dm.scene));
+
+    expect(store.loadCampaign(dm.session.campaign)!.prefabs.get('goblin')).toEqual(prefab);
+    expect(store.loadScene(dm.scene.id)!.scene.tokens.get('g1')?.stats?.hp).toBe(2);
+    await dm.command({ type: 'prefab.remove', id: 'goblin' });
+    expect(dm.campaign.prefabs.size).toBe(0);
+    expect(dm.scene.tokens.has('g1')).toBe(true);
   });
 
   it('shows measurements to the others on the scene until they end', async () => {

@@ -216,7 +216,7 @@ A room processes commands one at a time. If two people move the same token, the 
 
 Each client follows two streams, each with its own sequence numbers:
 
-- the **campaign** stream: seats, grants, initiative, settings and the active scene
+- the **campaign** stream: seats, grants, initiative, prefabs, settings and the active scene
 - one **scene** stream: everything on that map
 
 Players and spectators always follow the active scene. The DM follows whichever scene is open in the editor. Separate numbering means that DM edits to an inactive scene leave no gaps in what players receive.
@@ -396,6 +396,7 @@ Layers, bottom to top:
 | Lighting and fog | Translucent overlay, can be turned off | Full | Full, same as players |
 | Hidden objects, tokens and secret doors | Shown and marked | Not shown | Not shown |
 | Notes on the map | Shown | Not shown | Not shown |
+| Health bars, hit points and AC | All tokens | Party members and granted tokens | Party members |
 | Scene editing tools | Yes | No | No |
 | Move tokens | All | Granted only, while movement is on | No |
 | Scene list | Yes | No | No |
@@ -424,7 +425,7 @@ The server checks every command. The client uses the same rules only to hide una
 | Move or rotate a token | Any | If granted and movement is on | No |
 | Draw annotations, fading or permanent | Yes | Yes | No |
 | Erase permanent drawings | Any | Their own | No |
-| Edit scenes, tokens, objects, walls and fog | Yes | No | No |
+| Edit scenes, tokens, objects, walls, fog and prefabs | Yes | No | No |
 | Hide or reveal anything | Yes | No | No |
 | Ping a place or thing | Yes | No | No |
 | Switch scenes, rule set or player movement | Yes | No | No |
@@ -472,6 +473,23 @@ Objects, tokens and doors share one mechanism:
 - A newly revealed item in view pulses briefly so that players notice it.
 
 An object may have a private DM note, which the player interface never displays.
+
+### Stats of tokens
+
+A token can have hit points with a maximum and temporary ones, AC, speed, Perception as a DC, and modifiers for saving throws. All of them are optional and only the DM changes them.
+
+- They are there to be looked up. The program applies no rules to them: it rolls nothing, and speed limits no moves. The exception is damage, which takes temporary hit points first, and healing, which stops at the maximum. Both apply to all selected tokens.
+- Which saving throws are shown follows the rule set. Those of the other one are kept, so switching loses nothing.
+- A token with hit points and a maximum has a health bar. Pointing at it also shows its hit points and AC.
+- Players and spectators see this for party members, and players also for tokens granted to them. For other creatures nothing is shown. Like other hidden things, it is hidden on screen only (section 8).
+
+### Prefabs
+
+A prefab is a token or object without a place, kept with the campaign to make copies of. The DM makes one in the prefab drawer or from something on the map, and drags it onto any scene.
+
+- It holds every field of the token or object and the light it carries. Made from a token on the map, it starts with full hit points.
+- A copy is an ordinary token or object. Later changes to the prefab do not reach it, nor the other way round. Copies of tokens are numbered: "Goblin", "Goblin 2".
+- Prefabs are part of the campaign state, so they are sent to all clients, but only the DM's interface shows them. A campaign can have at most 300, because they are stored and sent as a whole with it.
 
 ### Notes on the map
 
@@ -564,7 +582,7 @@ Positions are stored as continuous coordinates in cell units. Snapping is a clie
 
 | Table | Columns | Contents of `data` |
 |---|---|---|
-| `campaign` | id, data | name, active scene, next scene, rule set, player movement, grants, initiative, scene list in order |
+| `campaign` | id, data | name, active scene, next scene, rule set, player movement, grants, initiative, prefabs, scene list in order |
 | `seat` | id, campaign, data, invite hash | name, role, colour, muted |
 | `login` | cookie hash, seat, expiry | |
 | `asset` | id (content hash), campaign, data | kind, name, dimensions, zoom levels |

@@ -110,7 +110,7 @@ export class LocalGame extends Game {
     this.seat = 'alice';
     this.campaign = {
       id: 'sandbox', name: 'Sandbox', activeScene: firstScene, nextScene: null, ruleSet: 'dnd5e', playerMovement: true,
-      grants: new Map([['t0', [this.seat]], ['t1', [this.seat]]]), scenes: [], initiative: NO_INITIATIVE,
+      grants: new Map([['t0', [this.seat]], ['t1', [this.seat]]]), scenes: [], initiative: NO_INITIATIVE, prefabs: new Map(),
       seats: new Map([[this.seat, { id: this.seat, name: 'Alice', role: 'player', colour: 0x6ee7b7, muted: false }]]),
     };
     this.openScene(firstScene);

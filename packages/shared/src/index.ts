@@ -2,6 +2,8 @@ export * from './types.ts';
 export * from './reducer.ts';
 export * from './rules.ts';
 export * from './initiative.ts';
+export * from './stats.ts';
+export * from './prefab.ts';
 export * from './layout.ts';
 export * from './drawing.ts';
 export * from './cells.ts';
