@@ -423,6 +423,39 @@ try {
   await until('daylight is explored at once', player, () => !game.exploration.busy && game.exploration.isExplored(18, 12));
   await shot(player, 'e2e-7-player-forest');
 
+  // Directed camera
+  const framed = () => !view.framing && !view.scheduled && [...game.scene.tokens.values()].filter((t) => !t.hidden).every((t) => {
+    const { x, y, scale } = view.camera;
+    const px = (t.x - x) * scale, py = (t.y - y) * scale, r = (t.size / 2) * scale;
+    return [[px - r, py - r], [px + r, py - r], [px - r, py + r], [px + r, py + r]].every((p) => document.elementFromPoint(...p)?.tagName === 'CANVAS');
+  });
+  const directed = (p) => p.evaluate(() => view.directed);
+  // Narrow enough that the whole map is much smaller than the party alone.
+  await spectator.setViewportSize({ width: 1000, height: 900 });
+  await spectator.evaluate(() => view.centreOn(-30, -30, 50));
+  await button(spectator, /^Directed/).click();
+  await until('the directed camera finds the party', spectator, framed);
+  const close = await spectator.evaluate(() => view.camera.scale);
+  const creature = (id, x, y, hidden) => dm.evaluate(([id, x, y, hidden]) => game.edit({ type: 'items.added', kind: 'tokens', items: [{ id, name: id, x, y, size: 1, rotation: 0, image: null, viewer: false, sight: null, darkvision: 0, lowLight: false, hidden }] }), [id, x, y, hidden]);
+  await creature('lurking', 0.5, 13.5, true);
+  await spectator.waitForFunction(() => game.scene.tokens.has('lurking'));
+  await settle(spectator);
+  check('a hidden token does not move it', await spectator.evaluate((s) => view.camera.scale === s, close));
+  await creature('near', 0.5, 0.5, false);
+  await creature('far', 19.5, 13.5, false);
+  await spectator.waitForFunction(() => game.scene.tokens.has('far'));
+  await until('it zooms out until all visible tokens fit', spectator, framed);
+  check('which needs a smaller scale', await spectator.evaluate((s) => view.camera.scale < s, close));
+  await shot(spectator, 'e2e-13-directed');
+  await dm.evaluate(() => game.edit({ type: 'items.removed', kind: 'tokens', ids: ['near', 'far', 'lurking'] }));
+  await until('and comes closer again', spectator, (s) => !view.framing && Math.abs(view.camera.scale / s - 1) < 0.01, close);
+  await spectator.mouse.move(400, 450);
+  await spectator.mouse.wheel(0, 100);
+  await until('zooming by hand turns it off', spectator, () => !view.directed);
+  check('and the button shows it', !(await directed(spectator)) && (await button(spectator, /^Directed/).getAttribute('aria-pressed')) === 'false');
+  await spectator.keyboard.press('c');
+  check('a key turns it on', await directed(spectator));
+
   // Server restart
   await server.close();
   await until('losing the connection is shown', player, () => document.body.textContent.includes('Connection lost'));

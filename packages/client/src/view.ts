@@ -79,6 +79,16 @@ const TOUCH_REACH_CELLS = 0.8;
 const TOUCH_TIP_OFFSET = 75;
 /** Distances stay this far below the top of the screen, clear of the buttons there, in CSS pixels. */
 const TOUCH_LABEL_TOP = 130;
+/** The directed camera leaves this much room around the tokens when it moves, in cells. */
+const DIRECTED_MARGIN = 2;
+/** It moves once a token is closer than this to the edge, in cells. */
+const DIRECTED_EDGE = 0.5;
+/** It moves closer once the picture is this much smaller than it could be. */
+const DIRECTED_ZOOM_IN = 0.6;
+/** It shows at least this many cells across the shorter side, like the first view of the party. */
+const PARTY_CELLS = 18;
+/** Time constant of its movement. */
+const DIRECTED_EASE_MS = 250;
 const HIDDEN_TINT = 0xd9a6ff;
 /** Height of the DM's notes: in cells, and at least this many CSS pixels, so that they can be read from further away. */
 const NOTE_CELLS = 0.35;
@@ -97,6 +107,8 @@ export class MapView {
   wallSnap = true;
   /** DM only: draw lighting and fog as a translucent overlay. */
   dmFog = true;
+  /** The camera keeps the tokens that players can see on the screen, until someone moves it by hand. */
+  directed = false;
   readonly selection = new Set<string>();
   readonly camera = { x: 0, y: 0, scale: 40 };
   readonly tiles: TileLayer;
@@ -158,6 +170,10 @@ export class MapView {
   private width = 1;
   private height = 1;
   private scheduled = false;
+  /** The directed camera is on its way. */
+  private framing = false;
+  /** Parts of the screen covered by panels, in CSS pixels. */
+  private covered = { left: 0, right: 0, top: 0, bottom: 0 };
   private slowFrames = 0;
   private tooSlow = false;
   private moving = false;
@@ -224,6 +240,7 @@ export class MapView {
         } else {
           this.showParty();
         }
+        this.direct(null);
         this.holdUntil = performance.now() + HOLD_MS;
       }
     }
@@ -269,7 +286,13 @@ export class MapView {
     this.moveCamera();
   }
 
+  /** Shows the whole map. */
   fitScene() {
+    this.takeCamera();
+    this.showScene();
+  }
+
+  private showScene() {
     const { cols, rows } = this.game.scene;
     this.centreOn(cols / 2, rows / 2, Math.min(this.width / cols, this.height / rows));
   }
@@ -278,18 +301,95 @@ export class MapView {
   showParty() {
     const { scene, campaign, seat } = this.game;
     const own = [...scene.tokens.values()].filter((t) => campaign.grants.get(t.id)?.includes(seat));
-    if (!own.length) return this.fitScene();
+    if (!own.length) return this.showScene();
     const mean = (of: (t: Token) => number) => own.reduce((sum, t) => sum + of(t), 0) / own.length;
-    this.centreOn(mean((t) => t.x), mean((t) => t.y), Math.min(this.width, this.height) / 18);
+    this.centreOn(mean((t) => t.x), mean((t) => t.y), Math.min(this.width, this.height) / PARTY_CELLS);
+  }
+
+  setDirected(on: boolean) {
+    this.directed = this.framing = on;
+    this.invalidate();
+  }
+
+  /** Tells the directed camera where panels cover the map. */
+  setCovered(covered: { left: number; right: number; top: number; bottom: number }) {
+    this.covered = covered;
+    this.invalidate();
+  }
+
+  /** Someone moves the camera by hand, which ends directing. */
+  private takeCamera() {
+    if (!this.directed) return;
+    this.directed = this.framing = false;
+    this.onNotice('Directed camera off');
+    this.onUiChange();
+  }
+
+  /** Whether players see this token, whoever is looking at this screen. */
+  private shownToPlayers(t: Token) {
+    return !t.hidden && (t.viewer || this.game.perceived.get(t.id)!.level > 0);
+  }
+
+  /** Moves the directed camera if tokens leave the screen or have become small. Without an interval it arrives at once. */
+  private direct(interval: number | null) {
+    // The map must not move under a pointer that is at work.
+    if (!this.directed || this.drag || this.press || this.pinching || this.chain) return;
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const t of this.game.scene.tokens.values()) {
+      if (!this.shownToPlayers(t)) continue;
+      // Where it is going, not where it is on screen, so that the camera does not lag behind.
+      const p = this.previews.get(t.id);
+      const x = p?.targetX ?? t.x, y = p?.targetY ?? t.y, r = t.size / 2;
+      x1 = Math.min(x1, x - r); y1 = Math.min(y1, y - r);
+      x2 = Math.max(x2, x + r); y2 = Math.max(y2, y + r);
+    }
+    if (x1 > x2) {
+      this.framing = false;
+      return;
+    }
+
+    const { camera: c, covered } = this;
+    // On a small screen, panels may leave hardly anything free. Then keep at least half of it.
+    const share = (a: number, b: number, size: number): Point => {
+      const k = devicePixelRatio * Math.min(1, size / 2 / ((a + b) * devicePixelRatio || 1));
+      return [a * k, size - b * k];
+    };
+    const [left, right] = share(covered.left, covered.right, this.width);
+    const [top, bottom] = share(covered.top, covered.bottom, this.height);
+    const scale = Math.min(
+      (right - left) / (x2 - x1 + DIRECTED_MARGIN * 2), (bottom - top) / (y2 - y1 + DIRECTED_MARGIN * 2), Math.min(this.width, this.height) / PARTY_CELLS,
+    );
+    if (!this.framing && interval !== null) {
+      const e = DIRECTED_EDGE;
+      const inside = (x1 - e - c.x) * c.scale >= left && (x2 + e - c.x) * c.scale <= right && (y1 - e - c.y) * c.scale >= top && (y2 + e - c.y) * c.scale <= bottom;
+      if (inside && c.scale >= scale * DIRECTED_ZOOM_IN) return;
+      this.framing = true;
+    }
+
+    // Follow the middle of the free area, so that it goes straight to its place while zooming.
+    const mx = (left + right) / 2, my = (top + bottom) / 2;
+    const x = (x1 + x2) / 2, y = (y1 + y2) / 2;
+    const fromX = c.x + mx / c.scale, fromY = c.y + my / c.scale;
+    const off = Math.max(Math.hypot(x - fromX, y - fromY) * c.scale, Math.abs(Math.log(scale / c.scale)) * Math.max(this.width, this.height));
+    const arrived = interval === null || off < 0.5;
+    // The first frame after a pause would otherwise jump.
+    const k = arrived ? 1 : 1 - Math.exp(-Math.min(interval, 50) / DIRECTED_EASE_MS);
+    c.scale *= (scale / c.scale) ** k;
+    c.x = fromX + (x - fromX) * k - mx / c.scale;
+    c.y = fromY + (y - fromY) * k - my / c.scale;
+    this.framing = !arrived;
+    this.moveCamera();
   }
 
   panBy(dx: number, dy: number) {
+    this.takeCamera();
     this.camera.x += dx / this.camera.scale;
     this.camera.y += dy / this.camera.scale;
     this.moveCamera();
   }
 
   zoomAt(px: number, py: number, factor: number) {
+    this.takeCamera();
     const c = this.camera;
     const scale = Math.min(200, Math.max(4, c.scale * factor));
     c.x += px / c.scale - px / scale;
@@ -449,6 +549,8 @@ export class MapView {
 
     if (this.drag?.kind === 'token' && !game.canMove(this.drag.id)) this.cancelTokenDrag('Movement locked');
 
+    // While the previous scene is still shown, the camera is already in place for the new one.
+    if (!this.holdUntil) this.direct(interval);
     const view = this.viewport;
     let animating = this.stepPreviews(interval);
     if (this.stateDirty) {
@@ -542,7 +644,7 @@ export class MapView {
     this.syncSprites(this.tokenSprites, scene.tokens.values(), (t, s) => {
       const seen = game.perceived.get(t.id)!;
       show(s, this.art.get('tokens', t.image, t.name), t.size * 0.92, t.rotation);
-      s.renderable = dm || (!t.hidden && (t.viewer || seen.level > 0));
+      s.renderable = dm || this.shownToPlayers(t);
       s.alpha = t.hidden ? 0.55 : 1;
       s.tint = t.hidden ? HIDDEN_TINT : dm || seen.level === 2 ? 0xffffff : 0xa0a0a0;
       const layer = !dm && seen.grey ? this.greyTokens : this.tokens;

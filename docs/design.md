@@ -486,6 +486,15 @@ A measurement is a line with its length, shown while the pointer is held down. O
 - It disappears for everyone when it ends, including when the person measuring leaves, changes scene or is muted.
 - Anyone can measure, but measurements by spectators and muted players stay on their own screen.
 
+### Directed camera
+
+Anyone can let the camera direct itself, for example on a shared screen at the table. It is a setting of the screen, not of the campaign, and is never sent to others.
+
+- It keeps in view every token that players can currently see: party members and visible creatures, but nothing hidden. This holds for the DM too, so the DM's camera matches what matters to the players.
+- It rests while all of these tokens are on the screen and clear of the panels. It moves when one leaves, or when they have come so close together that the picture could be much larger.
+- It follows live drags by others, but holds still while the user's own pointer is dragging something or a wall is being drawn.
+- Panning, zooming or fitting the map by hand turns it off.
+
 ### Grid
 
 Positions are stored as continuous coordinates in cell units. Snapping is a client-side aid that can be set per scene and bypassed with a modifier key. Each scene sets its grid size in pixels, its offset and its distance per cell. The grid lines can be hidden per scene for everyone, for example when the picture has its own; snapping and measuring still work. When the DM adjusts size or offset, everything on the map keeps its place on the picture. If the number of cells changes, explored areas are reset.

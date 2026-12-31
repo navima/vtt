@@ -24,7 +24,9 @@
   /** There may be no keyboard, so its functions need buttons. */
   const touch = new MediaQuery('any-pointer: coarse');
   // On a small screen the panel would cover most of the map. Same width as in the styles below.
-  let collapsed = $state(matchMedia('(max-width: 900px)').matches);
+  const small = new MediaQuery('max-width: 900px');
+  let collapsed = $state(small.current);
+  let toolsWidth = $state(0);
   let tick = $state(0);
   /** The note that was just placed, whose text comes next. */
   let written = $state('');
@@ -35,7 +37,7 @@
     return {
       ready: game.ready, status: game.status, role: game.role, seatRole: game.seatRole, campaign: game.campaign, scene: game.scene,
       presence: game.presence, tool: view?.tool ?? 'select', wallKind: view?.wallKind ?? 'wall', wallSnap: view?.wallSnap ?? true, fog: view?.dmFog ?? true,
-      extend: view?.extend ?? false, free: view?.free ?? false, drawingWall: view?.drawingWall ?? false,
+      extend: view?.extend ?? false, free: view?.free ?? false, directed: view?.directed ?? false, drawingWall: view?.drawingWall ?? false,
       selection: view ? [...view.selection] : [],
     };
   }
@@ -84,6 +86,12 @@
     Object.assign(window, { game, view: v });
   }
   onMount(() => () => dispose());
+  // The DM's buttons take two rows on a phone.
+  const barWraps = $derived(s.seatRole === 'dm');
+  // Matches the places of the panels in the styles below. An open panel on a small screen covers nearly everything, so it does not count.
+  $effect(() => view?.setCovered(small.current
+    ? { left: 0, right: 0, top: barWraps ? 96 : 56, bottom: touch.current ? 130 : 72 }
+    : { left: toolsWidth + 12, right: collapsed ? 0 : 302, top: 56, bottom: touch.current ? 64 : 0 }));
 
   function change(run: (v: MapView) => void) {
     if (!view) return;
@@ -91,6 +99,7 @@
     view.invalidate();
     refresh();
   }
+  const toggleDirected = () => change((v) => v.setDirected(!v.directed));
   const setTool = (tool: Tool) => change((v) => v.setTool(tool));
 
   function place(what: Placeable, [x, y]: Point) {
@@ -149,6 +158,7 @@
     const tool = tools[k];
     if (tool && (tool !== 'draw' || s.role !== 'spectator')) return setTool(tool);
     if (k === 'f') return change((v) => v.fitScene());
+    if (k === 'c') return toggleDirected();
     if (k === 'q' || k === 'e') return view.rotateSelection(k === 'q' ? -45 : 45);
     if (game.seatRole === 'dm' && k === 'm') return toggleMovement();
     if (!dm) return;
@@ -183,7 +193,7 @@
   <div class="map" bind:this={host}></div>
 
   {#if s.ready && view}
-    <nav class="panel tools" aria-label="Tools">
+    <nav class="panel tools" aria-label="Tools" bind:offsetWidth={toolsWidth}>
       {#each tools as [tool, k, label, title]}
         <button aria-pressed={s.tool === tool} title="{title} ({k})" onclick={() => setTool(tool)}>{label}<kbd>{k}</kbd></button>
       {/each}
@@ -197,6 +207,7 @@
       {/if}
       <hr />
       <button title="Show the whole map (F)" onclick={() => change((v) => v.fitScene())}>Fit<kbd>F</kbd></button>
+      <button aria-pressed={s.directed} title="Directed camera: keep all tokens that players can see on the screen. Moving the map yourself turns it off. (C)" onclick={toggleDirected}>Directed<kbd>C</kbd></button>
     </nav>
 
     {#if s.seatRole === 'dm'}
