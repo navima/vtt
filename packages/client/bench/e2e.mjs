@@ -580,10 +580,16 @@ try {
   await dm.getByLabel('Amount of damage or healing').fill('5');
   await button(dm, 'Damage').click();
   await until('damage applies to all selected', player, `(${goblins})().every((t) => t.stats.hp === 2)`);
+  await button(dm, 'Hide from players').click();
+  await until('the eye hides all selected', player, `(${goblins})().every((t) => t.hidden)`);
   await shot(dm, 'e2e-9-prefab-placed');
-  await dm.evaluate(() => { document.activeElement.blur(); view.deleteSelection(); });
+  await button(dm, 'Reveal to players').click();
+  await until('and reveals them', player, `(${goblins})().length === 2 && (${goblins})().every((t) => !t.hidden)`);
+  await dm.getByRole('region', { name: 'Selection' }).getByRole('button', { name: 'Delete' }).click();
+  await until('the trash icon deletes them', player, `(${goblins})().length === 0`);
   await click(dm, chest.x, chest.y);
-  await button(dm, 'Save as prefab').click();
+  await shot(dm, 'e2e-9-prefab-save');
+  await prefabs.getByRole('button', { name: /^Save .* as prefab$/ }).click();
   await until('an object on the map is saved as a prefab', dm, () => [...game.campaign.prefabs.values()].some((p) => p.kind === 'objects'));
   check('players have no prefabs', (await button(player, /^Prefabs/).count()) === 0);
   await dm.keyboard.press('Escape');

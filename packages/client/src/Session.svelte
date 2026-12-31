@@ -335,14 +335,16 @@
           <div class={['columns', { overflowing: shown.length * 276 - 6 > columnsWidth }]} bind:clientWidth={columnsWidth}>
             {#each shown as [panel, label] (panel)}
               <section class="dock column" aria-label={label} {@attach (e) => e.scrollIntoView({ block: 'nearest', inline: 'nearest' })}>
-                <header class="row"><h2 class="grow">{label}</h2><button class="quiet" title="Close" aria-label="Close {label.toLowerCase()}" onclick={() => closePanel(panel)}><Icon name="close" size={16} /></button></header>
+                <header class="row"><h2 class="grow">{label}</h2>
+                  {#if panel === 'selection'}<button class="quiet danger" title="Delete (Del)" aria-label="Delete" onclick={() => view!.deleteSelection()}><Icon name="trash" size={16} /></button>{/if}
+                  <button class="quiet" title="Close" aria-label="Close {label.toLowerCase()}" onclick={() => closePanel(panel)}><Icon name="close" size={16} /></button></header>
                 {#if panel === 'selection'}
-                  <Inspector {game} {view} {written} onwritten={() => (written = '')} onsaveprefab={savePrefab} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} />
+                  <Inspector {game} {view} {written} onwritten={() => (written = '')} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} />
                 {:else if panel === 'initiative'}<Initiative {game} campaign={s.campaign} scene={s.scene} selection={s.selection} {dm} />
                 {:else if panel === 'scene'}<Scenes {game} campaign={s.campaign} scene={s.scene} placing={s.tool === 'arrival'} onplacearrival={() => setTool('arrival')} />
                 {:else if panel === 'campaign'}<Campaign {game} campaign={s.campaign} />
                 {:else if panel === 'people'}<People {game} campaign={s.campaign} presence={s.presence} />
-                {:else}<Prefabs {game} {view} campaign={s.campaign} scene={s.scene} rules={game.rules} onplace={placeCopy} />{/if}
+                {:else}<Prefabs {game} {view} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} onsave={savePrefab} onplace={placeCopy} />{/if}
               </section>
             {/each}
           </div>

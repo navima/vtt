@@ -11,9 +11,12 @@
     campaign: CampaignState;
     scene: SceneState;
     rules: RuleSet;
+    selection: readonly string[];
+    /** Makes a prefab of a token or object on the map. */
+    onsave: (id: string) => void;
     onplace: (prefab: Prefab, at: Point) => void;
   }
-  let { game, view, campaign, scene, rules, onplace }: Props = $props();
+  let { game, view, campaign, scene, rules, selection, onsave, onplace }: Props = $props();
 
   /** Pointer movement below this is a click, in CSS pixels. */
   const SLOP = 6;
@@ -29,6 +32,7 @@
     .filter((p) => p.item.name.toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a, b) => a.item.name.localeCompare(b.item.name, undefined, { numeric: true })));
   const groups = $derived(([['tokens', 'Tokens'], ['objects', 'Objects']] as const).map(([kind, title]) => ({ title, prefabs: found.filter((p) => p.kind === kind) })));
+  const selected = $derived(selection.length === 1 ? scene.tokens.get(selection[0]!) ?? scene.objects.get(selection[0]!) : undefined);
   const summary = (p: Prefab) => (p.kind === 'tokens' && p.item.stats ? statsSummary(p.item.stats) : null);
   const picture = (p: Prefab) => pictureUrl(p.kind, p.item.image, p.item.name);
 
@@ -84,7 +88,6 @@
 
 {#if edited}
   <div class="row"><button onclick={() => (edited = null)}>‹ Prefabs</button><h2 class="grow">{edited.kind === 'tokens' ? 'Token' : 'Object'}</h2></div>
-  <img class="large" src={picture(edited)} alt="" />
   {#key edited.id}
     <PieceFields campaign={campaign.id} token={edited.kind === 'tokens' ? edited.item : undefined} object={edited.kind === 'objects' ? edited.item : undefined}
       light={edited.light} {rules} grid={scene.grid} ontoken={change} onobject={change}
@@ -103,11 +106,12 @@
     <button onclick={() => add('tokens')}>New token</button>
     <button onclick={() => add('objects')}>New object</button>
   </div>
+  {#if selected}<button class="clip" title="Keep a copy of the selection, to place it again on any scene" onclick={() => onsave(selected.id)}>Save "{selected.name || 'Unnamed'}" as prefab</button>{/if}
   {#if campaign.prefabs.size}
     <input type="search" placeholder="Search" aria-label="Search prefabs" bind:value={search} />
     <p class="muted">Drag a picture onto the map to place a copy. Click to edit.</p>
   {:else}
-    <p class="muted">Nothing here yet. Make a token or object to place as often as you like, or select one on the map and choose "Save as prefab".</p>
+    <p class="muted">Nothing here yet. Make a token or object to place as often as you like, or select one on the map to save it here.</p>
   {/if}
   {#each groups as { title, prefabs } (title)}
     {#if prefabs.length}
@@ -138,7 +142,6 @@
   .card { width: 100%; display: flex; align-items: center; gap: 8px; padding: 4px; text-align: left; cursor: grab; }
   .card span { display: block; }
   .picture { width: 36px; height: 36px; flex: none; object-fit: contain; touch-action: none; -webkit-touch-callout: none; }
-  .large { width: 72px; height: 72px; object-fit: contain; justify-self: center; }
   .ghost { position: fixed; z-index: 1; translate: -50% -50%; object-fit: contain; pointer-events: none; opacity: 0.8; }
   .nowhere { opacity: 0.45; }
 </style>

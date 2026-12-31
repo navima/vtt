@@ -2,6 +2,7 @@
   import { MAX_NOTE, damage, heal, newId, type CampaignState, type Light, type RuleSet, type SceneState, type Wall } from '@vtt/shared';
   import { untrack } from 'svelte';
   import { number } from './fields';
+  import Icon from './Icon.svelte';
   import LightFields from './LightFields.svelte';
   import type { OnlineGame } from './online';
   import PieceFields from './PieceFields.svelte';
@@ -17,9 +18,8 @@
     /** A note that was just placed. Typing replaces its text. */
     written: string;
     onwritten: () => void;
-    onsaveprefab: (id: string) => void;
   }
-  let { game, view, campaign, scene, rules, selection, written, onwritten, onsaveprefab }: Props = $props();
+  let { game, view, campaign, scene, rules, selection, written, onwritten }: Props = $props();
   let amount = $state<number | null>(null);
 
   const id = $derived(selection.length === 1 ? selection[0]! : null);
@@ -34,6 +34,9 @@
   const players = $derived([...campaign.seats.values()].filter((s) => s.role === 'player'));
   const controllers = $derived((token && campaign.grants.get(token.id)) ?? []);
   const hideable = $derived(selection.some((i) => scene.tokens.has(i) || scene.objects.has(i) || scene.walls.get(i)?.kind === 'door'));
+  /** Hiding applies to all of them, unless all are hidden already. */
+  const hidden = $derived(selection.every((i) => (scene.tokens.get(i) ?? scene.objects.get(i) ?? scene.walls.get(i))?.hidden ?? true));
+  const eyeLabel = $derived(hidden ? 'Reveal to players' : wall ? 'Make secret' : 'Hide from players');
   const wounded = $derived(selection.flatMap((i) => scene.tokens.get(i) ?? []).filter((t) => typeof t.stats?.hp === 'number'));
 
   const changeWall = (change: Partial<Wall>) => game.edit({ type: 'item.changed', kind: 'walls', id: wall!.id, change });
@@ -66,23 +69,23 @@
 {#snippet hitPoints()}
   {#if wounded.length}
     <form class="row" onsubmit={(e) => { e.preventDefault(); hurt(damage); }}>
-      <input class="grow" type="number" min="1" max="9999" step="1" placeholder={wounded.length > 1 ? `For ${wounded.length} tokens` : 'Hit points'} aria-label="Amount of damage or healing" bind:value={amount} />
-      <button disabled={!amount} title="Temporary hit points go first (Enter)">Damage</button>
-      <button type="button" disabled={!amount} onclick={() => hurt(heal)}>Heal</button>
+      <input class="num" type="number" min="1" max="9999" step="1" placeholder="0" title="Hit points" aria-label="Amount of damage or healing" bind:value={amount} />
+      <button class="grow" disabled={!amount} title="Temporary hit points go first (Enter)">Damage</button>
+      <button class="grow" type="button" disabled={!amount} onclick={() => hurt(heal)}>Heal</button>
+      {#if wounded.length > 1}<span class="muted">{wounded.length} tokens</span>{/if}
     </form>
   {/if}
 {/snippet}
 
 {#key id}
   {#if piece}
-    <div class="row"><h2 class="grow">{token ? 'Token' : 'Object'}</h2>{#if scene.id !== campaign.activeScene}<span class="muted">Players are on another scene</span>{/if}{#if piece.hidden}{@render crossedEye()}{/if}</div>
-    {@render hitPoints()}
+    {#if scene.id !== campaign.activeScene}<span class="muted">Players are on another scene</span>{/if}
     <PieceFields campaign={campaign.id} {token} {object} light={light ?? null} {rules} grid={scene.grid}
       ontoken={(change) => game.edit({ type: 'item.changed', kind: 'tokens', id: piece.id, change })}
       onobject={(change) => game.edit({ type: 'item.changed', kind: 'objects', id: piece.id, change })}
-      oncarry={carryLight} onlight={changeLight}>
+      oncarry={carryLight} onlight={changeLight} badge={eye} top={hitPoints}>
       {#if token}
-        <div class="field">May be moved by
+        <div class="movers"><span class="muted">Moved by</span>
           {#each players as p (p.id)}<label class="check"><input type="checkbox" checked={controllers.includes(p.id)} onchange={(e) => grant(p.id, e.currentTarget.checked)} /> {p.name}</label>{:else}<span class="muted">Invite players first, under People.</span>{/each}
         </div>
       {/if}
@@ -100,11 +103,13 @@
   {/if}
   {#if loose}
     <h2>Light</h2>
-    <LightFields light={loose} hint={cellsHint} onchange={changeLight} />
-    <label class="field" title="{cellsHint}. At 0, it shines from one cell above the ground.">Height above the ground<input type="number" min="0" max="1000" step="any" value={loose.elevation ?? 0} onchange={(e) => number(e, loose.elevation ?? 0, (elevation) => changeLight({ elevation }))} /></label>
+    <label class="check"><input type="checkbox" checked={loose.on} onchange={(e) => changeLight({ on: e.currentTarget.checked })} /> Switched on</label>
+    <LightFields light={loose} hint={cellsHint} onchange={changeLight}>
+      <label title="Height above the ground. {cellsHint}. At 0, it shines from one cell above the ground.">Height<input class="num" type="number" aria-label="Height above the ground" min="0" max="1000" step="any" value={loose.elevation ?? 0} onchange={(e) => number(e, loose.elevation ?? 0, (elevation) => changeLight({ elevation }))} /></label>
+    </LightFields>
   {/if}
   {#if wall}
-    <h2>{{ wall: 'Wall', door: 'Door', window: 'Window' }[wall.kind]}</h2>
+    <div class="row"><h2 class="grow">{{ wall: 'Wall', door: 'Door', window: 'Window' }[wall.kind]}</h2>{@render eye()}</div>
     <label class="field">Type
       <select value={wall.kind} onchange={(e) => changeWall({ kind: e.currentTarget.value as Wall['kind'], open: false, hidden: false })}>
         <option value="wall">Wall</option><option value="door">Door</option><option value="window">Window (blocks movement only)</option>
@@ -113,19 +118,18 @@
     {#if wall.kind === 'door'}<label class="check"><input type="checkbox" checked={wall.open} onchange={(e) => game.edit({ type: 'door.toggled', id: wall.id, open: e.currentTarget.checked })} /> Open</label>{/if}
   {/if}
   {#if !id}
-    <h2>{selection.length} selected</h2>
+    <div class="row"><h2 class="grow">{selection.length} selected</h2>{@render eye()}</div>
     {@render hitPoints()}
   {/if}
 {/key}
-<div class="wrap">
-  {#if hideable}<button title="H" onclick={() => view.toggleHidden()}>{id ? ((piece ?? wall)?.hidden ? 'Reveal to players' : wall ? 'Make secret' : 'Hide from players') : 'Hide/reveal'}</button>{/if}
-  {#if piece}<button title="Keep a copy among the prefabs, to place it again on any scene" onclick={() => onsaveprefab(piece.id)}>Save as prefab</button>{/if}
-  <button class="danger" title="Delete" onclick={() => view.deleteSelection()}>Delete</button>
-</div>
 
-{#snippet crossedEye()}
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffd166" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Hidden from players">
-    <title>Hidden from players</title>
-    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /><path d="M4 3l16 18" />
-  </svg>
+{#snippet eye()}
+  {#if hideable}
+    <button class={['quiet', { hidden }]} title="{eyeLabel} (H)" aria-label={eyeLabel} onclick={() => view.toggleHidden()}><Icon name={hidden ? 'hidden' : 'shown'} size={18} /></button>
+  {/if}
 {/snippet}
+
+<style>
+  .movers { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .hidden { color: #ffd166; }
+</style>
