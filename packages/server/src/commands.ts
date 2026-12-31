@@ -9,7 +9,7 @@ import type { Store } from './db.ts';
 /** A command that cannot be carried out. The message is shown to the user. */
 export class Rejection extends Error {}
 
-const LIMITS: Record<ItemKind, number> = { walls: 5000, tokens: 1000, objects: 1000, lights: 200 };
+const LIMITS: Record<ItemKind, number> = { walls: 5000, tokens: 1000, objects: 1000, lights: 200, notes: 1000 };
 const MAX_SCENES = 200;
 const MAX_SEATS = 50;
 const BLANK_CELLS = 30;
@@ -75,7 +75,7 @@ const sceneInfo = (s: SceneState): SceneInfo => ({ id: s.id, name: s.name, map: 
 function emptyScene(name: string): SceneState {
   return {
     id: newId(), name, cols: BLANK_CELLS, rows: BLANK_CELLS, map: null, grid: DEFAULT_GRID, arrival: [BLANK_CELLS / 2, BLANK_CELLS / 2],
-    ambient: 2, ruleSet: null, walls: new Map(), tokens: new Map(), objects: new Map(), lights: new Map(),
+    ambient: 2, ruleSet: null, walls: new Map(), tokens: new Map(), objects: new Map(), lights: new Map(), notes: new Map(),
   };
 }
 

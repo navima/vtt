@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { MAX_CELLS } from './layout.ts';
-import type { ClientMessage, Command, UploadedImage, WireCampaign, WireScene } from './protocol.ts';
-import type { Grid, InitiativeEntry, Light, MapImage, MapObject, SceneEdit, Seat, Token, Wall } from './types.ts';
+import { MAX_NOTE, type ClientMessage, type Command, type UploadedImage, type WireCampaign, type WireScene } from './protocol.ts';
+import type { Grid, InitiativeEntry, Light, MapImage, MapObject, Note, SceneEdit, Seat, Token, Wall } from './types.ts';
 
 /** Checks everything a client sends, and campaigns that are imported. Only the server needs this, so it is not part of the index. */
 
@@ -35,6 +35,8 @@ const object = z.strictObject({
 const light = z.strictObject({
   id, x: place, y: place, carrier: id.nullable(), bright: reach, low: reach, on: z.boolean(),
 }) satisfies z.ZodType<Light>;
+/** Without visible text, a note could not be found again. */
+const note = z.strictObject({ id, x: place, y: place, text: z.string().max(MAX_NOTE).regex(/\S/) }) satisfies z.ZodType<Note>;
 
 const added = <K extends string, T extends z.ZodType>(kind: K, item: T) =>
   z.strictObject({ type: z.literal('items.added'), kind: z.literal(kind), items: list(item, 5000) });
@@ -42,12 +44,13 @@ const changed = <K extends string, T extends z.ZodType>(kind: K, change: T) =>
   z.strictObject({ type: z.literal('item.changed'), kind: z.literal(kind), id, change });
 
 const edit = z.union([
-  added('walls', wall), added('tokens', token), added('objects', object), added('lights', light),
+  added('walls', wall), added('tokens', token), added('objects', object), added('lights', light), added('notes', note),
   changed('walls', wall.omit({ id: true }).partial()),
   changed('tokens', token.omit({ id: true }).partial()),
   changed('objects', object.omit({ id: true }).partial()),
   changed('lights', light.omit({ id: true }).partial()),
-  z.strictObject({ type: z.literal('items.removed'), kind: z.enum(['walls', 'tokens', 'objects', 'lights']), ids: list(id, 5000) }),
+  changed('notes', note.omit({ id: true }).partial()),
+  z.strictObject({ type: z.literal('items.removed'), kind: z.enum(['walls', 'tokens', 'objects', 'lights', 'notes']), ids: list(id, 5000) }),
   z.strictObject({ type: z.literal('item.hidden'), kind: z.enum(['walls', 'tokens', 'objects']), ids: list(id, 5000), hidden: z.boolean() }),
   z.strictObject({ type: z.literal('door.toggled'), id, open: z.boolean() }),
   z.strictObject({ type: z.literal('light.toggled'), id, on: z.boolean() }),
@@ -111,11 +114,12 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
 // ---- Exported campaigns ----
 
 /** The version goes up when older programs could no longer read the files. */
-export const CAMPAIGN_FORMAT = { format: 'vtt-campaign', version: 1 } as const;
+export const CAMPAIGN_FORMAT = { format: 'vtt-campaign', version: 2 } as const;
 
 export interface CampaignFile {
   format: typeof CAMPAIGN_FORMAT.format;
-  version: typeof CAMPAIGN_FORMAT.version;
+  /** Version 1 had no notes. */
+  version: 1 | typeof CAMPAIGN_FORMAT.version;
   campaign: WireCampaign;
   assets: readonly UploadedImage[];
 }
@@ -136,7 +140,7 @@ const storedWall = wall.extend({ x1: z.number(), y1: z.number(), x2: z.number(),
 
 export const campaignFileSchema = z.strictObject({
   format: z.literal(CAMPAIGN_FORMAT.format),
-  version: z.literal(CAMPAIGN_FORMAT.version),
+  version: z.union([z.literal(1), z.literal(CAMPAIGN_FORMAT.version)]),
   campaign: z.strictObject({
     // Names given on the command line can be longer than the 80 characters allowed elsewhere.
     id, name: z.string().trim().min(1), activeScene: id, nextScene: id.nullable(), ruleSet, playerMovement: z.boolean(),
@@ -153,6 +157,7 @@ export const sceneFileSchema = z.strictObject({
     id, name: title, cols: cells, rows: cells, map: mapImage.nullable(), grid, arrival: point, ambient: level, ruleSet: ruleSet.nullable(),
     // Bringing the party to a full scene can exceed the limits for adding items.
     walls: list(storedWall, 10_000), tokens: list(token, 10_000), objects: list(object, 10_000), lights: list(light, 10_000),
+    notes: list(note, 10_000).default([]),
   }),
   explored: z.string().nullable(),
 }) satisfies z.ZodType<SceneFile>;

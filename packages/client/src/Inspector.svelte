@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { newId, type CampaignState, type Light, type MapObject, type RuleSet, type SceneState, type Token, type Wall } from '@vtt/shared';
+  import { MAX_NOTE, newId, type CampaignState, type Light, type MapObject, type RuleSet, type SceneState, type Token, type Wall } from '@vtt/shared';
+  import { untrack } from 'svelte';
   import ImagePicker from './ImagePicker.svelte';
   import type { OnlineGame } from './online';
   import type { MapView } from './view';
@@ -13,14 +14,18 @@
     selection: readonly string[];
     /** Changes with exploration, which decides what players see. */
     tick: number;
+    /** A note that was just placed. Typing replaces its text. */
+    written: string;
+    onwritten: () => void;
   }
-  let { game, view, campaign, scene, rules, selection, tick }: Props = $props();
+  let { game, view, campaign, scene, rules, selection, tick, written, onwritten }: Props = $props();
   let picking = $state(false);
 
   const id = $derived(selection.length === 1 ? selection[0]! : null);
   const token = $derived(id ? scene.tokens.get(id) : undefined);
   const object = $derived(id ? scene.objects.get(id) : undefined);
   const wall = $derived(id ? scene.walls.get(id) : undefined);
+  const note = $derived(id ? scene.notes.get(id) : undefined);
   const loose = $derived(id ? scene.lights.get(id) : undefined);
   const piece = $derived(token ?? object);
   const light = $derived(loose ?? (piece && [...scene.lights.values()].find((l) => l.carrier === piece.id)));
@@ -45,6 +50,11 @@
     const v = e.currentTarget.valueAsNumber;
     if (Number.isNaN(v) || !e.currentTarget.validity.valid) e.currentTarget.value = String(old);
     else use(v);
+  }
+  /** Shows on the map while typing. The server refuses empty notes, so those are not sent. */
+  function write(e: Event & { currentTarget: HTMLTextAreaElement }) {
+    const text = e.currentTarget.value;
+    if (note && /\S/.test(text)) game.edit({ type: 'item.changed', kind: 'notes', id: note.id, change: { text } });
   }
   function grant(seat: string, on: boolean) {
     const seats = on ? [...controllers, seat] : controllers.filter((s) => s !== seat);
@@ -103,6 +113,12 @@
     </div>
   {/if}
   {#if object}<label class="field">Note for the DM<textarea rows="3" maxlength="4000" value={object.note} onchange={(e) => changeObject({ note: e.currentTarget.value })}></textarea></label>{/if}
+  {#if note}
+    <h2>Note</h2>
+    <label class="field">Text, for the DM only
+      <textarea rows="3" maxlength={MAX_NOTE} value={note.text} oninput={write} onblur={(e) => { if (note) e.currentTarget.value = note.text; }} {@attach (e) => { if (untrack(() => note?.id === written)) { e.select(); onwritten(); } }}></textarea>
+    </label>
+  {/if}
   {#if piece}
     <hr />
     <label class="check"><input type="checkbox" checked={!!light} onchange={(e) => carryLight(e.currentTarget.checked)} /> Carries a light</label>

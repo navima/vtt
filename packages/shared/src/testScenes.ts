@@ -116,7 +116,7 @@ export function createTestScene(o: TestSceneOptions): SceneState {
     lights.set(`l${i}`, { id: `l${i}`, x, y, carrier, bright: 4, low: 8, on: true });
   }
   return {
-    id: o.id, name: o.name, cols: s, rows: s, ambient: o.ambient, ruleSet: null, walls, tokens, objects, lights,
+    id: o.id, name: o.name, cols: s, rows: s, ambient: o.ambient, ruleSet: null, walls, tokens, objects, lights, notes: new Map(),
     map: { asset: 'demo', width: DEMO_MAP_SIZE, height: DEMO_MAP_SIZE, levels: 4 },
     grid: { ...DEFAULT_GRID, size: DEMO_MAP_SIZE / s },
     arrival: [middle + ROOM / 2 + 0.5, middle + ROOM / 2 + 0.5],
@@ -144,5 +144,8 @@ export function copyScene(scene: SceneState, name: string): SceneState {
   const copy = <T extends { id: string }>(items: ReadonlyMap<string, T>) =>
     new Map([...items.values()].map((i) => [fresh(i.id), { ...i, id: fresh(i.id) }]));
   const lights = [...copy(scene.lights).values()].map((l) => [l.id, l.carrier ? { ...l, carrier: fresh(l.carrier) } : l] as const);
-  return { ...scene, id: newId(), name, walls: copy(scene.walls), tokens: copy(scene.tokens), objects: copy(scene.objects), lights: new Map(lights) };
+  return {
+    ...scene, id: newId(), name, walls: copy(scene.walls), tokens: copy(scene.tokens), objects: copy(scene.objects), lights: new Map(lights),
+    notes: copy(scene.notes),
+  };
 }

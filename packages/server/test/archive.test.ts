@@ -61,6 +61,7 @@ async function prepare(h: Host) {
   const seat = [...dm.campaign.seats.values()].find((s) => s.name === 'Alice')!;
   await dm.command({ type: 'token.grant', token: token.id, seats: [seat.id] });
   await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: [{ type: 'item.changed', kind: 'tokens', id: token.id, change: { image: image.id } }] });
+  await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: [{ type: 'items.added', kind: 'notes', items: [{ id: 'n1', x: 3.2, y: 4.7, text: 'Lock: DC 15' }] }] });
   await dm.command({ type: 'initiative.save', entries: [{ id: 'e1', name: 'Hero', value: 12, token: token.id, hidden: false }] });
   const second = (await dm.command({ type: 'scene.create', name: 'Meadow', from: { asset: map.id } })).id!;
   await dm.command({ type: 'campaign.change', change: { nextScene: second } });
@@ -125,6 +126,23 @@ it('brings a campaign to the same and to another server', async () => {
   expect(readdirSync(path(other.directory, 'tmp'))).toEqual([]);
 });
 
+it('reads files from before there were notes', async () => {
+  const h = await host();
+  const { session } = await prepare(h);
+  const files = await unzip(Buffer.from(await (await exported(h, session)).arrayBuffer()));
+  for (const [name, content] of files) {
+    if (!name.endsWith('.json')) continue;
+    const json = JSON.parse(String(content));
+    if (json.scene) delete json.scene.notes;
+    else json.version = 1;
+    files.set(name, Buffer.from(JSON.stringify(json)));
+  }
+  const r = await post(h, session, '/api/import', await zip(files));
+  expect(r.status).toBe(200);
+  const { campaign } = (await r.json()) as { campaign: string };
+  expect(h.store.loadScene(h.store.loadCampaign(campaign)!.activeScene)!.scene.notes.size).toBe(0);
+});
+
 it('is for DMs only', async () => {
   const h = await host();
   const { session, alice } = await prepare(h);
@@ -154,7 +172,7 @@ it('refuses damaged and manipulated files without leaving anything behind', asyn
     'not a zip': Buffer.from('hello'),
     truncated: file.subarray(0, file.length / 2),
     'other zip': await zip(new Map([['readme.txt', Buffer.from('hi')]])),
-    'newer version': await zip(manifest((m) => (m.version = 2))),
+    'newer version': await zip(manifest((m) => (m.version = 3))),
     'image path': await zip(manifest((m) => (m.assets[0].id = '../../evil'))),
     'no DM': await zip(manifest((m) => (m.campaign.seats = m.campaign.seats.filter((s: any) => s.role !== 'dm')))),
     'missing map': await zip(manifest((m) => (m.assets = m.assets.filter((a: any) => a.kind !== 'map')))),

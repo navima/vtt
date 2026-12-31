@@ -272,6 +272,33 @@ try {
   await dm.getByRole('menuitem', { name: 'Duplicate' }).click();
   await until('and duplicates an object', player, () => game.scene.objects.size === 2);
 
+  // Notes for the DM
+  await dm.keyboard.press('Escape');
+  await dm.keyboard.press('a');
+  await click(dm, 5.3, 6.8);
+  await dm.keyboard.type('Lock: DC 15 ');
+  await dm.keyboard.press('Enter');
+  await dm.keyboard.type('Trap: DC 12');
+  const written = 'Lock: DC 15 \nTrap: DC 12';
+  await until('the DM writes a note on the map', dm, (text) => [...view.noteTexts.values()].some((n) => n.text === text && n.width > 1), written);
+  check('where it was placed', near(await dm.evaluate(() => [...game.scene.notes.values()].flatMap((n) => [n.x, n.y])), [5.3, 6.8]));
+  await shot(dm, 'e2e-9-dm-note');
+  check('players and spectators do not see it', String(await Promise.all([player, spectator].map((p) => p.evaluate(() => view.noteTexts.size)))) === '0,0');
+  await dm.getByLabel('Text, for the DM only').fill('');
+  await dm.evaluate(() => document.activeElement.blur());
+  check('a note cannot be emptied by accident', (await dm.getByLabel('Text, for the DM only').inputValue()) !== '');
+  await dm.getByLabel('Text, for the DM only').fill('DC 20');
+  await dm.evaluate(() => document.activeElement.blur());
+  await drag(dm, [5.3, 6.8], [6.1, 5.2]);
+  await until('a note can be dragged without snapping', dm, () => [...game.scene.notes.values()].some((n) => Math.hypot(n.x - 6.1, n.y - 5.2) < 0.1 && n.text === 'DC 20'));
+  await button(dm, 'Player view').click();
+  await until('notes are gone in the preview of the player view', dm, () => game.role === 'player' && view.noteTexts.size === 0);
+  await button(dm, 'Player view').click();
+  await dm.waitForFunction(() => view.noteTexts.size === 1);
+  await click(dm, 6.1, 5.2);
+  await dm.keyboard.press('Delete');
+  await until('and deleted', dm, () => game.scene.notes.size === 0 && view.noteTexts.size === 0);
+
   // Touchscreen: the DM on a phone
   const phone = await open('phone', `${origin}/join#${store.createInvite(store.dmSeat(campaign))}`, { viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await phone.evaluate(() => view.centreOn(7.5, 7.5, 50));

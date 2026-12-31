@@ -62,6 +62,14 @@ export interface Light {
   readonly on: boolean;
 }
 
+/** Text on the map that only the DM sees, such as the DC of a lock. */
+export interface Note {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly text: string;
+}
+
 export interface MapImage {
   /** Asset ID, or `demo` for a generated picture. */
   readonly asset: string;
@@ -101,6 +109,7 @@ export interface SceneState {
   readonly tokens: ReadonlyMap<string, Token>;
   readonly objects: ReadonlyMap<string, MapObject>;
   readonly lights: ReadonlyMap<string, Light>;
+  readonly notes: ReadonlyMap<string, Note>;
 }
 
 export interface Items {
@@ -108,10 +117,11 @@ export interface Items {
   tokens: Token;
   objects: MapObject;
   lights: Light;
+  notes: Note;
 }
 export type ItemKind = keyof Items;
 export type HideableKind = 'walls' | 'tokens' | 'objects';
-export const ITEM_KINDS: readonly ItemKind[] = ['walls', 'tokens', 'objects', 'lights'];
+export const ITEM_KINDS: readonly ItemKind[] = ['walls', 'tokens', 'objects', 'lights', 'notes'];
 
 export type ItemsAdded = { [K in ItemKind]: { type: 'items.added'; kind: K; items: readonly Items[K][] } }[ItemKind];
 export type ItemChanged = { [K in ItemKind]: { type: 'item.changed'; kind: K; id: string; change: Partial<Omit<Items[K], 'id'>> } }[ItemKind];

@@ -1,20 +1,23 @@
 import type {
-  CampaignEvent, CampaignSettings, CampaignState, Grid, InitiativeEntry, Level, MapImage, Point, Role, RuleSet, SceneEdit, SceneEvent, SceneState, Seat,
+  CampaignEvent, CampaignSettings, CampaignState, Grid, InitiativeEntry, ItemKind, Level, MapImage, Point, Role, RuleSet, SceneEdit, SceneEvent, SceneState, Seat,
 } from './types.ts';
 
 /** Maps travel as lists, which also keeps their order. */
 type Wire<T, K extends keyof T> = Omit<T, K> & { [P in K]: T[P] extends ReadonlyMap<string, infer V> ? readonly V[] : never };
-export type WireScene = Wire<SceneState, 'walls' | 'tokens' | 'objects' | 'lights'>;
+export type WireScene = Wire<SceneState, ItemKind>;
 export type WireCampaign = Omit<Wire<CampaignState, 'seats'>, 'grants'> & { grants: readonly (readonly [string, readonly string[]])[] };
 
 export function packScene(s: SceneState): WireScene {
-  return { ...s, walls: [...s.walls.values()], tokens: [...s.tokens.values()], objects: [...s.objects.values()], lights: [...s.lights.values()] };
+  return {
+    ...s, walls: [...s.walls.values()], tokens: [...s.tokens.values()], objects: [...s.objects.values()], lights: [...s.lights.values()],
+    notes: [...s.notes.values()],
+  };
 }
 
 const byId = <T extends { id: string }>(items: readonly T[]): ReadonlyMap<string, T> => new Map(items.map((i) => [i.id, i]));
 
 export function unpackScene(s: WireScene): SceneState {
-  return { ...s, walls: byId(s.walls), tokens: byId(s.tokens), objects: byId(s.objects), lights: byId(s.lights) };
+  return { ...s, walls: byId(s.walls), tokens: byId(s.tokens), objects: byId(s.objects), lights: byId(s.lights), notes: byId(s.notes) };
 }
 
 export function packCampaign(c: CampaignState): WireCampaign {
@@ -29,7 +32,7 @@ export function unpackCampaign(c: WireCampaign): CampaignState {
 export function sceneChecksum(s: SceneState): number {
   const sort = <T extends { id: string }>(items: readonly T[]) => items.map((i) => Object.entries(i).sort(([a], [b]) => (a < b ? -1 : 1)));
   const w = packScene(s);
-  const text = JSON.stringify([w.id, w.name, w.cols, w.rows, w.ambient, w.ruleSet, w.arrival, w.map?.asset, w.grid.size, sort(w.walls), sort(w.tokens), sort(w.objects), sort(w.lights)]);
+  const text = JSON.stringify([w.id, w.name, w.cols, w.rows, w.ambient, w.ruleSet, w.arrival, w.map?.asset, w.grid.size, sort(w.walls), sort(w.tokens), sort(w.objects), sort(w.lights), sort(w.notes)]);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
   return h >>> 0;
@@ -139,6 +142,8 @@ export function newId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => (b % 36).toString(36)).join('') + Date.now().toString(36).slice(-4);
 }
 
+/** Characters in a note on the map. */
+export const MAX_NOTE = 500;
 export const LIGHT_LEVELS: Record<Level, string> = { 2: 'Bright', 1: 'Low light', 0: 'Darkness' };
 export const RULE_SETS: Record<RuleSet, string> = { dnd5e: 'D&D 5e', pf2e: 'Pathfinder 2e' };
 

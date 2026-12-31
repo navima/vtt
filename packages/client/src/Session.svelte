@@ -26,6 +26,8 @@
   // On a small screen the panel would cover most of the map. Same width as in the styles below.
   let collapsed = $state(matchMedia('(max-width: 900px)').matches);
   let tick = $state(0);
+  /** The note that was just placed, whose text comes next. */
+  let written = $state('');
   let s = $state.raw(read());
 
   /** What the panels show. Taken anew after changes, so that the canvas never waits for them. */
@@ -95,7 +97,12 @@
     const id = newId();
     if (what === 'arrival') game.edit({ type: 'scene.changed', change: { arrival: [x, y] } });
     else if (what === 'light') game.edit({ type: 'items.added', kind: 'lights', items: [{ id, x, y, carrier: null, bright: 4, low: 8, on: true }] });
-    else if (what === 'object') game.edit({ type: 'items.added', kind: 'objects', items: [{ id, name: 'Object', x, y, size: 1, rotation: 0, image: null, note: '', hidden: true }] });
+    else if (what === 'note') {
+      game.edit({ type: 'items.added', kind: 'notes', items: [{ id, x, y, text: 'Note' }] });
+      // The text is entered there.
+      collapsed = false;
+      written = id;
+    } else if (what === 'object') game.edit({ type: 'items.added', kind: 'objects', items: [{ id, name: 'Object', x, y, size: 1, rotation: 0, image: null, note: '', hidden: true }] });
     else {
       game.edit({ type: 'items.added', kind: 'tokens', items: [{
         id, name: `Creature ${game.scene.tokens.size + 1}`, x, y, size: 1, rotation: 0, image: null, viewer: false, sight: null, darkvision: 0, lowLight: false, hidden: false,
@@ -104,13 +111,13 @@
     change((v) => { v.setTool('select'); if (what !== 'arrival') v.select(id, false); });
   }
 
-  /** Copies tokens and objects with their lights to the next cell. */
+  /** Copies tokens and objects with their lights, and notes, to the next cell. */
   function duplicate(ids: readonly string[]) {
     const { scene } = game;
     const copies: string[] = [];
     const next = <T extends { x: number; y: number; size: number }>(i: T) => ({ ...i, x: i.x + i.size <= scene.cols - i.size / 2 ? i.x + i.size : i.x - i.size });
     for (const id of ids) {
-      const token = scene.tokens.get(id), object = scene.objects.get(id);
+      const token = scene.tokens.get(id), object = scene.objects.get(id), note = scene.notes.get(id);
       const copy = newId();
       if (token) {
         // "Goblin 2" is followed by the next free number.
@@ -118,6 +125,7 @@
         const numbers = [...scene.tokens.values()].flatMap((t) => (t.name.startsWith(base) ? Number(/\s(\d+)$/.exec(t.name)?.[1] ?? 1) : []));
         game.edit({ type: 'items.added', kind: 'tokens', items: [{ ...next(token), id: copy, name: base ? `${base} ${Math.max(...numbers) + 1}`.slice(0, 80) : '' }] });
       } else if (object) game.edit({ type: 'items.added', kind: 'objects', items: [{ ...next(object), id: copy }] });
+      else if (note) game.edit({ type: 'items.added', kind: 'notes', items: [{ ...note, id: copy, x: note.x + (note.x + 1 <= scene.cols ? 1 : -1) }] });
       else continue;
       copies.push(copy);
       const lights = [...scene.lights.values()].filter((l) => l.carrier === id).map((l) => ({ ...l, id: newId(), carrier: copy }));
@@ -137,7 +145,7 @@
       else view.cancel();
       return;
     }
-    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(dm ? { w: 'wall', x: 'erase', t: 'token', o: 'object', l: 'light' } : {}) };
+    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(dm ? { w: 'wall', x: 'erase', t: 'token', o: 'object', l: 'light', a: 'note' } : {}) };
     const tool = tools[k];
     if (tool && (tool !== 'draw' || s.role !== 'spectator')) return setTool(tool);
     if (k === 'f') return change((v) => v.fitScene());
@@ -154,6 +162,7 @@
     ['measure', 'R', 'Measure', 'Measure a distance'], ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
     ['erase', 'X', 'Erase', 'Erase walls, doors and windows. Click one or drag across several. Esc during a drag keeps them.'],
     ['token', 'T', 'Token', 'Place a token'], ['object', 'O', 'Object', 'Place an object. It starts hidden.'], ['light', 'L', 'Light', 'Place a light'],
+    ['note', 'A', 'Note', 'Write a note on the map, such as the DC of a lock. Only the DM sees it.'],
   ];
   const tools = $derived(TOOLS.filter(([t]) => dm || t === 'select' || t === 'measure' || (t === 'draw' && s.role === 'player')));
   const WALLS: [Wall['kind'], string][] = [['wall', 'Wall'], ['door', 'Door'], ['window', 'Window']];
@@ -216,7 +225,7 @@
       <button class="fold" aria-expanded={!collapsed} onclick={() => (collapsed = !collapsed)}>{collapsed ? 'Show panel' : 'Hide panel'}</button>
       {#if !collapsed}
         {#if dm && s.selection.length}
-          <section class="panel" aria-label="Selection"><Inspector {game} {view} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} {tick} /></section>
+          <section class="panel" aria-label="Selection"><Inspector {game} {view} {written} onwritten={() => (written = '')} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} {tick} /></section>
         {/if}
         <section class="panel">
           {#if dm}
@@ -238,11 +247,11 @@
         {#if door?.kind === 'door'}<button role="menuitem" onclick={act(() => game.edit({ type: 'door.toggled', id: door.id, open: !door.open }))}>{door.open ? 'Close' : 'Open'} door</button>{/if}
         {#if lamp}<button role="menuitem" onclick={act(() => game.edit({ type: 'light.toggled', id: lamp.id, on: !lamp.on }))}>Switch {lamp.on ? 'off' : 'on'}</button>{/if}
         {#if menu.hit.kind === 'tokens' || menu.hit.kind === 'objects' || door?.kind === 'door'}<button role="menuitem" onclick={act(() => view!.toggleHidden())}>Hide or reveal</button>{/if}
-        {#if menu.hit.kind === 'tokens' || menu.hit.kind === 'objects'}<button role="menuitem" onclick={act(() => duplicate(s.selection))}>Duplicate</button>{/if}
+        {#if menu.hit.kind === 'tokens' || menu.hit.kind === 'objects' || menu.hit.kind === 'notes'}<button role="menuitem" onclick={act(() => duplicate(s.selection))}>Duplicate</button>{/if}
         {#if menuTokens.length}<button role="menuitem" onclick={act(() => game.send({ type: 'initiative.save', entries: menuTokens.filter((t) => !s.campaign.initiative.entries.some((e) => e.token === t.id)).map((t) => ({ id: newId(), name: t.name || 'Unnamed', value: 0, token: t.id, hidden: t.hidden })) }))}>Add to initiative</button>{/if}
         <button role="menuitem" class="danger" onclick={act(() => view!.deleteSelection())}>Delete</button>
       {:else}
-        {#each [['token', 'Token'], ['object', 'Object'], ['light', 'Light']] as const as [t, label]}<button role="menuitem" onclick={act(() => setTool(t))}>Place {label.toLowerCase()}</button>{/each}
+        {#each [['token', 'Token'], ['object', 'Object'], ['light', 'Light'], ['note', 'Note']] as const as [t, label]}<button role="menuitem" onclick={act(() => setTool(t))}>Place {label.toLowerCase()}</button>{/each}
       {/if}
     </div>
   {/if}

@@ -361,7 +361,7 @@ Layers, bottom to top:
 3. Objects and door markers
 4. Lighting and fog
 5. Tokens
-6. Walls, light sources and hidden items (DM only)
+6. Walls, light sources, hidden items and notes (DM only)
 7. Annotations, selection and measurement
 
 - **Map tiles.** An 8192 × 8192 image takes 256 MB as an uncompressed texture, so maps are not loaded whole. On upload, the server cuts them into 512 px WebP tiles at several zoom levels. The client loads what the viewport needs and evicts the least recently used tiles.
@@ -377,6 +377,7 @@ Layers, bottom to top:
 |---|---|---|---|
 | Lighting and fog | Translucent overlay, can be turned off | Full | Full, same as players |
 | Hidden objects, tokens and secret doors | Shown and marked | Not shown | Not shown |
+| Notes on the map | Shown | Not shown | Not shown |
 | Scene editing tools | Yes | No | No |
 | Move tokens | All | Granted only, while movement is on | No |
 | Scene list | Yes | No | No |
@@ -451,6 +452,10 @@ Objects, tokens and doors share one mechanism:
 - A newly revealed item in view pulses briefly so that players notice it.
 
 An object may have a private DM note, which the player interface never displays.
+
+### Notes on the map
+
+The DM can write short texts anywhere on the map, for example the DC of a lock next to its door. Notes are scene items like lights: they are stored, copied and exported with the scene, and do not snap to the grid. They have no hidden flag, because they are never shown to players. Like other hidden things, they are hidden on screen only (section 8). Their text grows with the map, but does not shrink below a readable size.
 
 ### Initiative tracker
 

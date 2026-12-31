@@ -79,6 +79,7 @@ function applyLayout(scene: SceneState, { map, grid, cols, rows }: Extract<Scene
     tokens: place(scene.tokens),
     objects: place(scene.objects),
     lights: place(scene.lights),
+    notes: place(scene.notes),
   };
 }
 

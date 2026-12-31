@@ -78,7 +78,8 @@ In the DM's "Scenes" panel, under "Campaign", **Export** saves the campaign as a
 3. Draw the **walls** (W) from corner to corner. Doors and windows are types of wall. Corners snap to the grid and to other walls; turn off Snap, or hold Alt, to place them freely.
 4. Place **tokens** (T). For each character, turn on "Party member", set its senses and choose who may move it.
 5. Place **lights** (L) and **objects** (O). Objects start hidden; press H to reveal them.
-6. Press **Activate** to take everyone there. Party tokens can come along to the arrival point.
+6. Write **notes** (A) on the map, such as the DC of a lock or trap. Players never see them. Drag a note to move it, click it to change the text.
+7. Press **Activate** to take everyone there. Party tokens can come along to the arrival point.
 
 Players do not see what you do on a scene that is not active. "Player view" shows you what they see.
 
@@ -110,10 +111,10 @@ For the DM:
 | Input | Action |
 |---|---|
 | Click a door or light | Open or close, switch on or off |
-| Click a token or object, Shift-click anything | Select |
+| Click a token, object or note, Shift-click anything | Select |
 | Shift-drag on the map | Select an area |
 | Right-click | Menu |
-| W, T, O, L | Wall, token, object, light |
+| W, T, O, L, A | Wall, token, object, light, note |
 | X | Eraser: click a wall, door or window, or drag across several. Esc during the drag keeps them |
 | H, Delete | Hide or reveal, delete the selection |
 | M | Player movement on or off |

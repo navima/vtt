@@ -9,9 +9,9 @@ import { GpuTimer, type Perf } from './perf';
 import { gridShader, positionMesh, quad, setPositions } from './shaders';
 import { TileLayer, type Viewport } from './tiles';
 
-export type Tool = 'select' | 'draw' | 'measure' | 'wall' | 'erase' | 'token' | 'object' | 'light' | 'arrival';
+export type Tool = 'select' | 'draw' | 'measure' | 'wall' | 'erase' | 'token' | 'object' | 'light' | 'note' | 'arrival';
 /** Tools that put one thing on the map per click. */
-export type Placeable = Extract<Tool, 'token' | 'object' | 'light' | 'arrival'>;
+export type Placeable = Extract<Tool, 'token' | 'object' | 'light' | 'note' | 'arrival'>;
 
 export interface Hit {
   kind: ItemKind;
@@ -39,7 +39,7 @@ interface Preview {
 type Drag =
   | { kind: 'pan'; x: number; y: number; moved: boolean; click: (() => void) | null }
   | { kind: 'token'; id: string; offset: Point; path: Point[]; x: number; y: number }
-  | { kind: 'item'; of: 'objects' | 'lights'; id: string; offset: Point; x: number; y: number; moved: boolean; click: () => void }
+  | { kind: 'item'; of: 'objects' | 'lights' | 'notes'; id: string; offset: Point; x: number; y: number; moved: boolean; click: () => void }
   | { kind: 'draw'; stroke: string; unsent: number[]; sentAt: number }
   /** `at` is the corner set by pressing. Null when a finger is still choosing where the segment ends. */
   | { kind: 'wall'; at: Point | null }
@@ -80,6 +80,10 @@ const TOUCH_TIP_OFFSET = 75;
 /** Distances stay this far below the top of the screen, clear of the buttons there, in CSS pixels. */
 const TOUCH_LABEL_TOP = 130;
 const HIDDEN_TINT = 0xd9a6ff;
+/** Height of the DM's notes: in cells, and at least this many CSS pixels, so that they can be read from further away. */
+const NOTE_CELLS = 0.35;
+const NOTE_PIXELS = 12;
+const NOTE_FONT = 40;
 
 export class MapView {
   tool: Tool = 'select';
@@ -122,6 +126,7 @@ export class MapView {
   private readonly dmLayer = new Container();
   private readonly dmWalls = new Graphics();
   private readonly dmLights = new Container();
+  private readonly dmNotes = new Container();
   private readonly arrival = new Graphics();
   /** Distances. Kept for reuse, hidden while there are fewer to show. */
   private readonly labels = new Container<Text>();
@@ -130,6 +135,7 @@ export class MapView {
   private readonly tokenSprites = new Map<string, Sprite>();
   private readonly objectSprites = new Map<string, Sprite>();
   private readonly lightSprites = new Map<string, Sprite>();
+  private readonly noteTexts = new Map<string, Text>();
   private readonly strokes = new Map<string, Stroke>();
   private readonly previews = new Map<string, Preview>();
   private pulses: { x: number; y: number; size: number; start: number }[] = [];
@@ -177,7 +183,7 @@ export class MapView {
     const desaturate = new ColorMatrixFilter();
     desaturate.desaturate();
     this.greyTokens.filters = [desaturate];
-    this.dmLayer.addChild(this.dmWalls, this.dmLights);
+    this.dmLayer.addChild(this.dmWalls, this.dmLights, this.dmNotes);
     this.world.addChild(this.arrival, this.greyTokens, this.tokens, this.dmLayer, this.strokeLayer, this.overlay, this.labels);
     this.screenRoot.addChild(this.fog.composite, this.world);
 
@@ -342,7 +348,7 @@ export class MapView {
   deleteSelection() {
     const { scene } = this.game;
     // Lights first, because those carried by a deleted token go with it.
-    const events = (['lights', 'tokens', 'objects', 'walls'] as const).flatMap((kind): SceneEdit[] => {
+    const events = (['lights', 'tokens', 'objects', 'walls', 'notes'] as const).flatMap((kind): SceneEdit[] => {
       const ids = [...this.selection].filter((id) => scene[kind].has(id));
       return ids.length ? [{ type: 'items.removed', kind, ids }] : [];
     });
@@ -461,6 +467,8 @@ export class MapView {
     }
     this.fog.setExplored(game.exploration.map);
     this.positionTokens(view);
+    const noteScale = Math.max(NOTE_CELLS, (NOTE_PIXELS * devicePixelRatio) / view.scale) / NOTE_FONT;
+    for (const n of this.noteTexts.values()) n.scale.set(noteScale);
     animating = this.drawEffects(performance.now()) || animating;
 
     const tilesChanged = this.tiles.update(view);
@@ -561,14 +569,22 @@ export class MapView {
       s.visible = !l.carrier;
       s.alpha = l.on ? 1 : 0.3;
     }, this.dmLights);
+    this.syncSprites(this.noteTexts, dm ? scene.notes.values() : [], (n, s) => {
+      s.text = n.text;
+      const at = this.drag?.kind === 'item' && this.drag.id === n.id ? this.drag : n;
+      s.position.set(at.x, at.y);
+    }, this.dmNotes, noteText);
   }
 
-  private syncSprites<T extends { id: string }>(sprites: Map<string, Sprite>, items: Iterable<T>, update: (item: T, sprite: Sprite) => void, parent: Container) {
+  private syncSprites<T extends { id: string }, S extends Container = Sprite>(
+    sprites: Map<string, S>, items: Iterable<T>, update: (item: T, sprite: S) => void, parent: Container,
+    make: () => S = () => new Sprite({ anchor: 0.5 }) as Container as S,
+  ) {
     const unused = new Set(sprites.keys());
     for (const item of items) {
       let s = sprites.get(item.id);
       if (!s) {
-        s = new Sprite({ anchor: 0.5 });
+        s = make();
         parent.addChild(s);
         sprites.set(item.id, s);
       }
@@ -655,10 +671,11 @@ export class MapView {
       if (t && this.tokenSprites.get(t.id)?.renderable) ring(overlay, shownAt(t.id).x, shownAt(t.id).y, t.size * 0.56).stroke({ width: 0.1, color: 0xffc83d });
     }
     for (const id of this.selection) {
-      const t = scene.tokens.get(id), w = scene.walls.get(id);
+      const t = scene.tokens.get(id), w = scene.walls.get(id), n = this.noteTexts.get(id);
       const item = scene.objects.get(id) ?? scene.lights.get(id);
       if (t) ring(overlay, shownAt(id).x, shownAt(id).y, t.size * 0.5);
       else if (w) overlay.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2);
+      else if (n) overlay.rect(n.x - n.width / 2 - 0.08, n.y - n.height / 2 - 0.04, n.width + 0.16, n.height + 0.08);
       else if (item) {
         const at = drag?.kind === 'item' && drag.id === id ? drag : item;
         ring(overlay, at.x, at.y, 'size' in item ? item.size * 0.55 : 0.45);
@@ -988,10 +1005,11 @@ export class MapView {
       case 'token':
       case 'object':
       case 'light':
+      case 'note':
       case 'arrival': {
         if (!dm) break;
         const what = this.tool;
-        this.drag = pan(() => this.onPlace(what, this.snapPoint(at, 1, this.unsnapped(e))));
+        this.drag = pan(() => this.onPlace(what, what === 'note' ? this.snapPoint(at, 0, true) : this.snapPoint(at, 1, this.unsnapped(e))));
         return;
       }
     }
@@ -1007,7 +1025,7 @@ export class MapView {
     if (token && game.role === 'player' && !game.campaign.playerMovement && game.campaign.grants.get(token.id)?.includes(game.seat)) this.onNotice('Movement locked');
     if (dm) {
       const click = () => this.clickMap(hit, extend);
-      if (hit?.kind === 'objects' || hit?.kind === 'lights') {
+      if (hit?.kind === 'objects' || hit?.kind === 'lights' || hit?.kind === 'notes') {
         const item = game.scene[hit.kind].get(hit.id)!;
         this.drag = { kind: 'item', of: hit.kind, id: hit.id, offset: [item.x - at[0], item.y - at[1]], x: item.x, y: item.y, moved: false, click };
         return;
@@ -1061,7 +1079,9 @@ export class MapView {
         return;
       case 'item': {
         const size = d.of === 'objects' ? this.game.scene.objects.get(d.id)?.size ?? 1 : 1;
-        const [x, y] = this.snapPoint([at[0] + d.offset[0], at[1] + d.offset[1]], size, this.unsnapped(e));
+        const to: Point = [at[0] + d.offset[0], at[1] + d.offset[1]];
+        // Notes belong next to things, not in the middle of cells.
+        const [x, y] = d.of === 'notes' ? this.snapPoint(to, 0, true) : this.snapPoint(to, size, this.unsnapped(e));
         if (!d.moved && Math.hypot(x - d.x, y - d.y) < 0.15) return;
         d.moved = true;
         d.x = x;
@@ -1212,7 +1232,7 @@ export class MapView {
 
   kindOf(id: string): ItemKind | null {
     const { scene } = this.game;
-    return (['tokens', 'objects', 'lights', 'walls'] as const).find((k) => scene[k].has(id)) ?? null;
+    return (['tokens', 'objects', 'lights', 'walls', 'notes'] as const).find((k) => scene[k].has(id)) ?? null;
   }
 
   private tokenAt([x, y]: Point): Token | undefined {
@@ -1241,12 +1261,22 @@ export class MapView {
     return hit;
   }
 
+  /** Notes are hit anywhere on their text. The last one is on top. */
+  private noteAt([x, y]: Point, reach: number): string | undefined {
+    let hit: string | undefined;
+    // A finger needs some height to aim at, but the text is wide enough.
+    for (const [id, n] of this.noteTexts) if (Math.abs(n.x - x) <= n.width / 2 && Math.abs(n.y - y) <= Math.max(n.height / 2, reach)) hit = id;
+    return hit;
+  }
+
   /** What the DM can click on here. Small things count from further away with a larger reach. */
   private hitAt(at: Point, reach: number): Hit | null {
     const [x, y] = at;
     const { scene } = this.game;
     const token = this.tokenAt(at);
     if (token) return { kind: 'tokens', id: token.id };
+    const note = this.noteAt(at, reach);
+    if (note) return { kind: 'notes', id: note };
     for (const l of scene.lights.values()) if (!l.carrier && Math.hypot(l.x - x, l.y - y) < Math.max(0.35, reach)) return { kind: 'lights', id: l.id };
     const object = this.objectAt(at);
     if (object) return { kind: 'objects', id: object.id };
@@ -1283,8 +1313,8 @@ export class MapView {
 
   private selectBox([x1, y1]: Point, [x2, y2]: Point) {
     const inside = (x: number, y: number) => x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && y >= Math.min(y1, y2) && y <= Math.max(y1, y2);
-    const { tokens, objects, lights, walls } = this.game.scene;
-    for (const i of [...tokens.values(), ...objects.values()]) if (inside(i.x, i.y)) this.selection.add(i.id);
+    const { tokens, objects, lights, walls, notes } = this.game.scene;
+    for (const i of [...tokens.values(), ...objects.values(), ...notes.values()]) if (inside(i.x, i.y)) this.selection.add(i.id);
     for (const l of lights.values()) if (!l.carrier && inside(l.x, l.y)) this.selection.add(l.id);
     for (const w of walls.values()) if (inside(w.x1, w.y1) && inside(w.x2, w.y2)) this.selection.add(w.id);
     this.onUiChange();
@@ -1315,6 +1345,16 @@ function wallDistance({ x1, y1, x2, y2 }: Wall, x: number, y: number): number {
   const dx = x2 - x1, dy = y2 - y1;
   const t = Math.min(1, Math.max(0, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(x1 + dx * t - x, y1 + dy * t - y);
+}
+
+function noteText(): Text {
+  return new Text({
+    text: '', anchor: 0.5,
+    style: {
+      fontFamily: 'system-ui, sans-serif', fontSize: NOTE_FONT, fontWeight: '600', fill: 0xffe9a8, stroke: { color: 0x101014, width: 8, join: 'round' },
+      align: 'center', wordWrap: true, wordWrapWidth: NOTE_FONT * 12, breakWords: true,
+    },
+  });
 }
 
 /** Fits a picture into a square of the given size. */
