@@ -9,7 +9,7 @@ import { GpuTimer, type Perf } from './perf';
 import { gridShader, positionMesh, quad, setPositions } from './shaders';
 import { TileLayer, type Viewport } from './tiles';
 
-export type Tool = 'select' | 'draw' | 'measure' | 'wall' | 'token' | 'object' | 'light' | 'arrival';
+export type Tool = 'select' | 'draw' | 'measure' | 'wall' | 'erase' | 'token' | 'object' | 'light' | 'arrival';
 /** Tools that put one thing on the map per click. */
 export type Placeable = Extract<Tool, 'token' | 'object' | 'light' | 'arrival'>;
 
@@ -43,6 +43,8 @@ type Drag =
   | { kind: 'draw'; stroke: string; unsent: number[]; sentAt: number }
   /** `at` is the corner set by pressing. Null when a finger is still choosing where the segment ends. */
   | { kind: 'wall'; at: Point | null }
+  /** Walls touched so far. They are removed when the drag ends, so that it can still be cancelled. */
+  | { kind: 'erase'; at: Point; reach: number; ids: Set<string> }
   | { kind: 'measure'; ruler: Ruler }
   | { kind: 'box'; from: Point; to: Point };
 
@@ -64,6 +66,8 @@ const STROKE_BATCH_MS = 50;
 const HOLD_MS = 3000;
 /** Screen distance within which walls snap to the ends of others. */
 const WALL_SNAP_PIXELS = 14;
+/** How close the eraser must come to a wall, in cells. */
+const ERASER_REACH = 0.2;
 /** A finger that moves less than this is tapping or holding, in CSS pixels. */
 const TOUCH_SLOP = 8;
 /** Holding a finger still for this long is a right click. */
@@ -671,6 +675,13 @@ export class MapView {
       const [x1, y1] = drag.from, [x2, y2] = drag.to;
       overlay.rect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)).fill({ color: 0x9fd8ff, alpha: 0.12 }).stroke({ width: 0.05, color: 0x9fd8ff });
     }
+    if (drag?.kind === 'erase' && drag.ids.size) {
+      for (const id of drag.ids) {
+        const w = scene.walls.get(id);
+        if (w) overlay.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2);
+      }
+      overlay.stroke({ width: 0.26, color: 0xff3030, alpha: 0.8, cap: 'round' });
+    }
     this.drawDistances(measured);
     if (this.chain) {
       overlay.moveTo(...this.chain.from).lineTo(...this.chain.to).stroke({ width: 0.1, color: 0xff5a5a });
@@ -965,6 +976,13 @@ export class MapView {
         this.onUiChange();
         return;
       }
+      case 'erase': {
+        if (!dm) break;
+        const reach = Math.max(ERASER_REACH, this.reach(e));
+        this.drag = { kind: 'erase', at, reach, ids: new Set() };
+        this.eraseTo(this.drag, at);
+        return;
+      }
       case 'token':
       case 'object':
       case 'light':
@@ -1026,6 +1044,8 @@ export class MapView {
       }
       case 'wall':
         return;
+      case 'erase':
+        return this.eraseTo(d, at);
       case 'measure': {
         const [from, [x, y]] = d.ruler;
         const to = this.snapPoint(at, 1, this.unsnapped(e));
@@ -1082,6 +1102,12 @@ export class MapView {
         // Pressing, dragging and releasing draws a segment too.
         const to = this.wallPoint(at, free);
         if (!d.at || Math.hypot(to[0] - d.at[0], to[1] - d.at[1]) > 0.3) this.addWall(to);
+        return;
+      }
+      case 'erase': {
+        // Someone else may have removed some of them meanwhile.
+        const ids = [...d.ids].filter((id) => this.game.scene.walls.has(id));
+        if (ids.length) this.game.edit({ type: 'items.removed', kind: 'walls', ids });
         return;
       }
       case 'measure':
@@ -1163,6 +1189,25 @@ export class MapView {
     this.chain = { from: to, to };
   }
 
+  /** Marks the walls between the last place of the eraser and this one. Only the closest at each step, to spare those next to it. */
+  private eraseTo(d: Extract<Drag, { kind: 'erase' }>, [x, y]: Point) {
+    const [x0, y0] = d.at;
+    const steps = Math.max(1, Math.ceil(Math.hypot(x - x0, y - y0) / d.reach));
+    for (let i = 1; i <= steps; i++) {
+      const px = x0 + ((x - x0) * i) / steps, py = y0 + ((y - y0) * i) / steps;
+      let best = d.reach;
+      let hit: string | null = null;
+      for (const w of this.game.scene.walls.values()) {
+        const distance = wallDistance(w, px, py);
+        if (distance >= best) continue;
+        best = distance;
+        hit = w.id;
+      }
+      if (hit) d.ids.add(hit);
+    }
+    d.at = [x, y];
+  }
+
   kindOf(id: string): ItemKind | null {
     const { scene } = this.game;
     return (['tokens', 'objects', 'lights', 'walls'] as const).find((k) => scene[k].has(id)) ?? null;
@@ -1206,10 +1251,8 @@ export class MapView {
     let best = 0.3;
     let hit: Hit | null = null;
     for (const w of scene.walls.values()) {
-      const dx = w.x2 - w.x1, dy = w.y2 - w.y1;
-      const t = Math.min(1, Math.max(0, ((x - w.x1) * dx + (y - w.y1) * dy) / (dx * dx + dy * dy || 1)));
       // Doors are used all the time during play, so they win against the walls next to them.
-      const d = Math.hypot(w.x1 + dx * t - x, w.y1 + dy * t - y) - (w.kind === 'door' ? Math.max(0.15, reach - 0.3) : 0);
+      const d = wallDistance(w, x, y) - (w.kind === 'door' ? Math.max(0.15, reach - 0.3) : 0);
       if (d >= best) continue;
       best = d;
       hit = { kind: 'walls', id: w.id };
@@ -1264,6 +1307,12 @@ export class MapView {
     if (hit && !this.selection.has(hit.id)) this.select(hit.id, false);
     this.onMenu(x, y, hit);
   }
+}
+
+function wallDistance({ x1, y1, x2, y2 }: Wall, x: number, y: number): number {
+  const dx = x2 - x1, dy = y2 - y1;
+  const t = Math.min(1, Math.max(0, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x1 + dx * t - x, y1 + dy * t - y);
 }
 
 /** Fits a picture into a square of the given size. */

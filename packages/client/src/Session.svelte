@@ -137,7 +137,7 @@
       else view.cancel();
       return;
     }
-    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(dm ? { w: 'wall', t: 'token', o: 'object', l: 'light' } : {}) };
+    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(dm ? { w: 'wall', x: 'erase', t: 'token', o: 'object', l: 'light' } : {}) };
     const tool = tools[k];
     if (tool && (tool !== 'draw' || s.role !== 'spectator')) return setTool(tool);
     if (k === 'f') return change((v) => v.fitScene());
@@ -152,6 +152,7 @@
   const TOOLS: [Tool, string, string, string][] = [
     ['select', 'V', 'Move', 'Move and select. Shift-drag selects an area.'], ['draw', 'D', 'Draw', 'Draw. Drawings fade after 5 seconds.'],
     ['measure', 'R', 'Measure', 'Measure a distance'], ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
+    ['erase', 'X', 'Erase', 'Erase walls, doors and windows. Click one or drag across several. Esc during a drag keeps them.'],
     ['token', 'T', 'Token', 'Place a token'], ['object', 'O', 'Object', 'Place an object. It starts hidden.'], ['light', 'L', 'Light', 'Place a light'],
   ];
   const tools = $derived(TOOLS.filter(([t]) => dm || t === 'select' || t === 'measure' || (t === 'draw' && s.role === 'player')));

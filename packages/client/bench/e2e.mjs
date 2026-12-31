@@ -107,6 +107,28 @@ try {
   await dm.waitForFunction(() => game.scene.walls.size === 6).catch(() => {});
   check('walls are drawn corner to corner', await dm.evaluate(() => game.scene.walls.size === 6 && [...game.scene.walls.values()].filter((w) => w.kind === 'door').length === 1),
     await dm.evaluate(() => [...game.scene.walls.values()]));
+
+  // The eraser: a click, a drag across two walls, and a drag that is cancelled
+  const wallCount = (n) => game.scene.walls.size === n;
+  await dm.keyboard.press('w');
+  for (const [x, y] of [[13, 4], [13, 6], [13, 8], [13, 10]]) await click(dm, x, y);
+  await dm.keyboard.press('Escape');
+  await until('walls to erase are there', dm, wallCount, 9);
+  await dm.keyboard.press('x');
+  await click(dm, 12.5, 5);
+  await click(dm, 13, 5);
+  await until('a click erases only the wall under it', dm, wallCount, 8);
+  await dm.mouse.move(...(await at(dm, 12.5, 7)));
+  await dm.mouse.down();
+  await dm.mouse.move(...(await at(dm, 13.5, 7)));
+  check('the eraser marks walls first', await dm.evaluate(() => view.drag.ids.size === 1 && game.scene.walls.size === 8));
+  await shot(dm, 'e2e-2-dm-eraser');
+  await dm.keyboard.press('Escape');
+  await dm.mouse.up();
+  check('a cancelled drag erases nothing', await dm.evaluate(() => game.scene.walls.size === 8 && view.tool === 'erase'));
+  await drag(dm, [13, 7], [13, 9]);
+  await until('a drag erases every wall it touches', dm, wallCount, 6);
+  await dm.keyboard.press('Escape');
   await dm.keyboard.press('t');
   await click(dm, 7.5, 7.5);
   await dm.getByLabel('Name', { exact: true }).first().fill('Mira');
@@ -319,6 +341,13 @@ try {
   await button(phone, 'End wall').tap();
   await until('walls are drawn by finger', phone, (n) => game.scene.walls.size === n + 2 && !view.drawingWall
     && [...game.scene.walls.values()].slice(-2).map((w) => [w.x1, w.y1, w.x2, w.y2].join()).join(' ') === '6,5,8,5 8,5,8,6', walls);
+
+  await button(phone, /^Erase/).tap();
+  await tap(7, 5.2);
+  await until('a tap erases a wall', phone, (n) => game.scene.walls.size === n + 1, walls);
+  await button(phone, /^Walls/).tap();
+  await tap(6, 5); await tap(8, 5);
+  await button(phone, 'End wall').tap();
   await button(phone, /^Move/).tap();
 
   await button(phone, 'Multi-select').tap();

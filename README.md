@@ -114,6 +114,7 @@ For the DM:
 | Shift-drag on the map | Select an area |
 | Right-click | Menu |
 | W, T, O, L | Wall, token, object, light |
+| X | Eraser: click a wall, door or window, or drag across several. Esc during the drag keeps them |
 | H, Delete | Hide or reveal, delete the selection |
 | M | Player movement on or off |
 | N | Next turn |
