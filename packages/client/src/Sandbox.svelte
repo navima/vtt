@@ -183,7 +183,7 @@
 <style>
   :global(html, body) { margin: 0; height: 100%; background: #0c0c0e; color: #e6e4df; font: 13px/1.4 system-ui, sans-serif; color-scheme: dark; }
   main { position: fixed; inset: 0; overflow: hidden; }
-  .map { position: absolute; inset: 0; }
+  .map { position: absolute; inset: 0; background: #000; }
   .map :global(canvas) { display: block; width: 100%; height: 100%; touch-action: none; }
   aside { position: absolute; top: 12px; right: 12px; width: 250px; max-height: calc(100% - 48px); overflow: auto; padding: 12px; display: grid; gap: 9px; background: rgb(24 24 28 / 0.92); border: 1px solid #3a3a42; border-radius: 8px; }
   label { display: grid; gap: 3px; }

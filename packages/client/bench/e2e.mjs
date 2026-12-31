@@ -42,7 +42,7 @@ async function open(name, link, settings) {
   await p.waitForFunction(() => window.view);
   return p;
 }
-const settle = (p) => p.waitForFunction(() => game.status === 'online' && !view.holdUntil && view.tiles.loaded && !game.exploration.busy && !view.scheduled);
+const settle = (p) => p.waitForFunction(() => game.status === 'online' && !view.holdUntil && view.tiles.loaded && !game.exploration.busy && !view.scheduled && getComputedStyle(view.canvas).opacity === '1');
 const shot = async (p, name) => { await settle(p).catch(() => {}); await p.screenshot({ path: `${out}/${name}.png` }); };
 const at = (p, x, y) => p.evaluate(([x, y]) => [(x - view.camera.x) * view.camera.scale, (y - view.camera.y) * view.camera.scale], [x, y]);
 const click = async (p, x, y, o) => p.mouse.click(...(await at(p, x, y)), o);

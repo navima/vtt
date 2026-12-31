@@ -20,7 +20,7 @@ try {
   page.on('console', (m) => ['error', 'warning'].includes(m.type()) && errors.push(m.text()));
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/sandbox`);
   await page.waitForFunction(() => window.view);
-  const settle = () => page.waitForFunction(() => view.tiles.loaded && !game.exploration.busy && !view.scheduled && !view.reduced);
+  const settle = () => page.waitForFunction(() => view.tiles.loaded && !game.exploration.busy && !view.scheduled && !view.reduced && getComputedStyle(view.canvas).opacity === '1');
   const shot = async (name) => { await settle(); await page.screenshot({ path: `${out}/${name}.png` }); };
   const role = (name) => page.getByRole('button', { name, exact: true }).click();
   const centre = (x, y, s = 40) => page.evaluate(([x, y, s]) => view.centreOn(x, y, s), [x, y, s]);

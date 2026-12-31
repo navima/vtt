@@ -101,6 +101,8 @@ const PING_ARROW_INSET = 30;
 const STROKE_BATCH_MS = 50;
 /** After a scene switch, the old picture stays for at most this long while the new map loads. */
 const HOLD_MS = 3000;
+/** Meanwhile it fades to black. The new one fades in over the same time. */
+const SCENE_FADE_MS = 250;
 /** Screen distance within which walls snap to the ends of others. */
 const WALL_SNAP_PIXELS = 14;
 /** How close the eraser must come to a wall or drawing, in cells. */
@@ -164,6 +166,7 @@ export class MapView {
   /** The pointer is over something with a name, or no longer. */
   onHover = (_name: string | null, _x: number, _y: number) => {};
 
+  private readonly canvas: HTMLCanvasElement;
   private readonly fog: FogRenderer;
   private readonly gpu: GpuTimer;
   private readonly art: Pictures;
@@ -259,7 +262,9 @@ export class MapView {
     });
     game.exploration.onUpdate = () => this.invalidate();
     game.onRulers = () => this.invalidate();
-    this.listen(renderer.canvas as HTMLCanvasElement);
+    this.canvas = renderer.canvas as HTMLCanvasElement;
+    this.canvas.style.transition = `opacity ${SCENE_FADE_MS}ms ease-in-out`;
+    this.listen(this.canvas);
   }
 
   get gpuTimingAvailable() {
@@ -290,6 +295,8 @@ export class MapView {
         }
         this.direct(null);
         this.holdUntil = performance.now() + HOLD_MS;
+        // The page fades the canvas, since the previous scene can no longer be drawn.
+        this.canvas.style.opacity = '0';
       }
     }
     for (const id of this.selection) if (!this.kindOf(id)) this.selection.delete(id);
@@ -613,7 +620,7 @@ export class MapView {
 
   /** Whether the camera has come to rest and the picture is final. */
   get settled() {
-    return !this.moving && this.tiles.loaded;
+    return !this.moving && !this.holdUntil && this.tiles.loaded;
   }
 
   private waitForRest() {
@@ -667,10 +674,12 @@ export class MapView {
       this.stateDirty = false;
     }
     if (this.holdUntil) {
-      // Keep showing the previous scene until there is something to see of the new one.
+      // Keep the picture of the previous scene until it has faded out and there is something to see of the new one.
       this.tiles.update(view);
-      if (now < this.holdUntil && !(this.tiles.loaded && !game.exploration.busy)) return this.invalidate();
+      const loading = now < this.holdUntil && !(this.tiles.loaded && !game.exploration.busy);
+      if (loading || Number(getComputedStyle(this.canvas).opacity) > 0) return this.invalidate();
       this.holdUntil = 0;
+      this.canvas.style.opacity = '1';
       this.cameraDirty = true;
     }
     this.fog.setExplored(game.exploration.map);

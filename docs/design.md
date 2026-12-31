@@ -243,7 +243,7 @@ The server checks each socket's send buffer. Above 64 KB it skips transient mess
 
 Exactly one scene per campaign is active. The DM has a scene list for creating, duplicating, reordering and deleting scenes, and can open and edit any of them without players noticing.
 
-**Switching.** Activating a scene sends players and spectators its snapshot, and their view changes as soon as the visible tiles have loaded. Drags and annotations in progress are cancelled. To avoid a wait, the DM can mark a scene as "up next": clients then fetch its low-resolution tiles in the background. This happens without any notice to players.
+**Switching.** Activating a scene sends players and spectators its snapshot, and their view fades to black and shows the new scene as soon as the visible tiles have loaded. Drags and annotations in progress are cancelled. To avoid a wait, the DM can mark a scene as "up next": clients then fetch its low-resolution tiles in the background. This happens without any notice to players.
 
 **What stays with a scene.** Token positions, exploration, doors, lights and revealed objects are all saved per scene, so returning to a map restores it as it was left.
 
