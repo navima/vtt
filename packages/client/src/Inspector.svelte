@@ -15,11 +15,13 @@
     scene: SceneState;
     rules: RuleSet;
     selection: readonly string[];
+    /** Leaves out what is only needed to prepare the game. */
+    playing: boolean;
     /** A note that was just placed. Typing replaces its text. */
     written: string;
     onwritten: () => void;
   }
-  let { game, view, campaign, scene, rules, selection, written, onwritten }: Props = $props();
+  let { game, view, campaign, scene, rules, selection, playing, written, onwritten }: Props = $props();
   let amount = $state<number | null>(null);
 
   const id = $derived(selection.length === 1 ? selection[0]! : null);
@@ -80,11 +82,11 @@
 {#key id}
   {#if piece}
     {#if scene.id !== campaign.activeScene}<span class="muted">Players are on another scene</span>{/if}
-    <PieceFields campaign={campaign.id} {token} {object} light={light ?? null} {rules} grid={scene.grid}
+    <PieceFields campaign={campaign.id} {token} {object} light={light ?? null} {rules} {playing} grid={scene.grid}
       ontoken={(change) => game.edit({ type: 'item.changed', kind: 'tokens', id: piece.id, change })}
       onobject={(change) => game.edit({ type: 'item.changed', kind: 'objects', id: piece.id, change })}
       oncarry={carryLight} onlight={changeLight} badge={eye} top={hitPoints}>
-      {#if token}
+      {#if token && !playing}
         <div class="movers"><span class="muted">Moved by</span>
           {#each players as p (p.id)}<label class="check"><input type="checkbox" checked={controllers.includes(p.id)} onchange={(e) => grant(p.id, e.currentTarget.checked)} /> {p.name}</label>{:else}<span class="muted">Invite players first, under People.</span>{/each}
         </div>
@@ -110,11 +112,13 @@
   {/if}
   {#if wall}
     <div class="row"><h2 class="grow">{{ wall: 'Wall', door: 'Door', window: 'Window' }[wall.kind]}</h2>{@render eye()}</div>
-    <label class="field">Type
-      <select value={wall.kind} onchange={(e) => changeWall({ kind: e.currentTarget.value as Wall['kind'], open: false, hidden: false })}>
-        <option value="wall">Wall</option><option value="door">Door</option><option value="window">Window (blocks movement only)</option>
-      </select>
-    </label>
+    {#if !playing}
+      <label class="field">Type
+        <select value={wall.kind} onchange={(e) => changeWall({ kind: e.currentTarget.value as Wall['kind'], open: false, hidden: false })}>
+          <option value="wall">Wall</option><option value="door">Door</option><option value="window">Window (blocks movement only)</option>
+        </select>
+      </label>
+    {/if}
     {#if wall.kind === 'door'}<label class="check"><input type="checkbox" checked={wall.open} onchange={(e) => game.edit({ type: 'door.toggled', id: wall.id, open: e.currentTarget.checked })} /> Open</label>{/if}
   {/if}
   {#if !id}

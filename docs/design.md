@@ -405,6 +405,8 @@ Layers, bottom to top:
 
 The DM can also preview the player view. All three views are the same application with different panels and tools.
 
+The DM switches between two phases, Plan and Game. Game hides the tools, panels and fields that only serve to prepare a scene, and makes walls and windows unselectable so that they cannot be changed by accident. What comes up during play stays: tokens, lights, notes, doors, prefabs and scene switches. The phase only affects the interface. It is kept in the browser for each campaign, not on the server, so that a second device of the DM can prepare the next scene meanwhile.
+
 Tools are icons in a bar at the left edge, and the options of the current tool are in a second bar beside it. Each panel is a bar of its own at the right edge, opened and closed separately with the icons there. If they do not all fit, they scroll sideways, so that part of the map always stays free. Bars are only as high as their contents. The selection panel hides while nothing is selected and returns with the next selection, unless the user has closed it. On screens up to 900 pixels wide, bars at the sides would leave too little of the map: they become rows at the top and bottom, and one panel is shown at a time.
 
 ## 8. Access control

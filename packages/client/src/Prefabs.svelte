@@ -12,11 +12,13 @@
     scene: SceneState;
     rules: RuleSet;
     selection: readonly string[];
+    /** Leaves out what makes new prefabs. */
+    playing: boolean;
     /** Makes a prefab of a token or object on the map. */
     onsave: (id: string) => void;
     onplace: (prefab: Prefab, at: Point) => void;
   }
-  let { game, view, campaign, scene, rules, selection, onsave, onplace }: Props = $props();
+  let { game, view, campaign, scene, rules, selection, playing, onsave, onplace }: Props = $props();
 
   /** Pointer movement below this is a click, in CSS pixels. */
   const SLOP = 6;
@@ -102,16 +104,18 @@
     <button class="danger" onclick={() => remove(edited!)}>Delete</button>
   </div>
 {:else}
-  <div class="pair">
-    <button onclick={() => add('tokens')}>New token</button>
-    <button onclick={() => add('objects')}>New object</button>
-  </div>
-  {#if selected}<button class="clip" title="Keep a copy of the selection, to place it again on any scene" onclick={() => onsave(selected.id)}>Save "{selected.name || 'Unnamed'}" as prefab</button>{/if}
+  {#if !playing}
+    <div class="pair">
+      <button onclick={() => add('tokens')}>New token</button>
+      <button onclick={() => add('objects')}>New object</button>
+    </div>
+  {/if}
+  {#if selected && !playing}<button class="clip" title="Keep a copy of the selection, to place it again on any scene" onclick={() => onsave(selected.id)}>Save "{selected.name || 'Unnamed'}" as prefab</button>{/if}
   {#if campaign.prefabs.size}
     <input type="search" placeholder="Search" aria-label="Search prefabs" bind:value={search} />
     <p class="muted">Drag a picture onto the map to place a copy. Click to edit.</p>
   {:else}
-    <p class="muted">Nothing here yet. Make a token or object to place as often as you like, or select one on the map to save it here.</p>
+    <p class="muted">Nothing here yet. {playing ? 'In the Plan phase, make' : 'Make'} a token or object to place as often as you like, or select one on the map to save it here.</p>
   {/if}
   {#each groups as { title, prefabs } (title)}
     {#if prefabs.length}

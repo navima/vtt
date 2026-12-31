@@ -85,6 +85,8 @@ Tools are in the bar on the left: first those for looking and showing, below the
 8. Set the **elevation** (Z) of hills, balconies and pits, in cells. Creatures cannot see onto ground as high as their eyes or higher, or past it, and light does not reach it either. For creatures that fly, set "Height above the ground" after selecting the token.
 9. Press **Activate** to take everyone there. Party tokens can come along to the arrival point.
 
+Once everything is ready, switch from **Plan** to **Game** at the top. This hides what is only needed to prepare: the wall, terrain, elevation and object tools with their keys, the Campaign panel, and settings such as the grid, scene details, token senses and who moves a token. It also protects walls and windows: they cannot be selected or erased, and doors cannot be deleted. Doors, tokens, hit points, lights, notes, prefabs and activating scenes work as before. Players do not notice the switch, and each campaign remembers it in your browser.
+
 Players do not see what you do on a scene that is not active. "Player view" shows you what they see.
 
 Hidden things are hidden on screen only. A player who inspects the program in their browser can find them.
@@ -127,7 +129,7 @@ For the DM:
 | W, T, O, L, A | Wall, token, object, light, note |
 | G | Terrain: difficult costs one cell more to enter, greater difficult two. "Normal" removes it |
 | Z | Elevation: give the ground a height, with the brush or as an area. Colours show what is high (orange) and low (blue); point at a cell to see its height |
-| X | The eraser also removes walls, doors and windows. One drag erases either walls or drawings, whichever it touches first |
+| X | In the Plan phase, the eraser also removes walls, doors and windows. One drag erases either walls or drawings, whichever it touches first |
 | B | Prefabs: drag one onto the map to place a copy. Alt bypasses snapping, Esc cancels |
 | Enter an amount, then Damage or Heal | Changes the hit points of all selected tokens that have any. Temporary hit points go first |
 | H, Delete | Hide or reveal, delete the selection |

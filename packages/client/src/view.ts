@@ -147,6 +147,8 @@ const NOTE_FONT = 40;
 /** The same for the height of flying tokens. */
 const HEIGHT_CELLS = 0.28;
 const HEIGHT_PIXELS = 11;
+/** Tools that prepare a scene and are not needed during play. */
+export const PLANNING_TOOLS: readonly Tool[] = ['wall', 'terrain', 'elevation', 'object', 'arrival'];
 /** Health bars, as shares of the size of their token. */
 const BAR_WIDTH = 0.8;
 const BAR_HEIGHT = 0.1;
@@ -173,6 +175,8 @@ export class MapView {
   groundHeight = 1;
   /** Whether both of them fill the area between two corners, instead of the cells the pointer touches. */
   paintArea = false;
+  /** DM only: the scene is prepared, so walls and windows can be neither selected nor erased, and doors not deleted. */
+  playing = false;
   /** DM only: draw lighting and fog as a translucent overlay. */
   dmFog = true;
   /** The camera keeps the tokens that players can see on the screen, until someone moves it by hand. */
@@ -604,9 +608,11 @@ export class MapView {
     const { scene } = this.game;
     // Lights first, because those carried by a deleted token go with it.
     const events = (['lights', 'tokens', 'objects', 'walls', 'notes', 'drawings'] as const).flatMap((kind): SceneEdit[] => {
+      if (kind === 'walls' && this.playing) return [];
       const ids = [...this.selection].filter((id) => scene[kind].has(id));
       return ids.length ? [{ type: 'items.removed', kind, ids }] : [];
     });
+    if (!events.length) return;
     this.selection.clear();
     this.game.edit(...events);
   }
@@ -624,6 +630,21 @@ export class MapView {
     this.tool = tool;
     this.chain = null;
     this.invalidate();
+  }
+
+  setPlaying(on: boolean) {
+    this.playing = on;
+    if (on) {
+      if (PLANNING_TOOLS.includes(this.tool)) this.setTool('select');
+      for (const id of this.selection) if (this.fixed(this.game.scene.walls.get(id))) this.selection.delete(id);
+    }
+    this.invalidate();
+    this.onUiChange();
+  }
+
+  /** Whether this is a wall or window that is not to be touched during play. Doors are still used. */
+  private fixed(wall: Wall | undefined) {
+    return this.playing && !!wall && wall.kind !== 'door';
   }
 
   /** Whether a wall has been started and not finished. */
@@ -1782,7 +1803,7 @@ export class MapView {
         hit = id;
         of = kind;
       };
-      if (role === 'dm' && d.of !== 'drawings') for (const w of scene.walls.values()) consider('walls', w.id, wallDistance(w, px, py));
+      if (role === 'dm' && !this.playing && d.of !== 'drawings') for (const w of scene.walls.values()) consider('walls', w.id, wallDistance(w, px, py));
       if (d.of !== 'walls') for (const l of scene.drawings.values()) if (this.game.canErase(l)) consider('drawings', l.id, strokeDistance(l.points, px, py));
       if (hit) {
         d.ids.add(hit);
@@ -1845,6 +1866,7 @@ export class MapView {
     let best = 0.3;
     let hit: Hit | null = null;
     for (const w of scene.walls.values()) {
+      if (this.fixed(w)) continue;
       // Doors are used all the time during play, so they win against the walls next to them.
       const d = wallDistance(w, x, y) - (w.kind === 'door' ? Math.max(0.15, reach - 0.3) : 0);
       if (d >= best) continue;
@@ -1891,7 +1913,7 @@ export class MapView {
     const { tokens, objects, lights, walls, notes, drawings } = this.game.scene;
     for (const i of [...tokens.values(), ...objects.values(), ...notes.values()]) if (inside(i.x, i.y)) this.selection.add(i.id);
     for (const l of lights.values()) if (!l.carrier && inside(l.x, l.y)) this.selection.add(l.id);
-    for (const w of walls.values()) if (inside(w.x1, w.y1) && inside(w.x2, w.y2)) this.selection.add(w.id);
+    for (const w of walls.values()) if (!this.fixed(w) && inside(w.x1, w.y1) && inside(w.x2, w.y2)) this.selection.add(w.id);
     for (const d of drawings.values()) if (d.points.every((_, i) => i % 2 || inside(d.points[i]!, d.points[i + 1]!))) this.selection.add(d.id);
     this.onUiChange();
   }

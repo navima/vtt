@@ -9,9 +9,11 @@
     campaign: CampaignState;
     scene: SceneState;
     placing: boolean;
+    /** Leaves out what is only needed to prepare the game. */
+    playing: boolean;
     onplacearrival: () => void;
   }
-  let { game, campaign, scene, placing, onplacearrival }: Props = $props();
+  let { game, campaign, scene, placing, playing, onplacearrival }: Props = $props();
   let picking = $state<'new' | 'replace' | null>(null);
   let switching = $state.raw<SceneInfo | null>(null);
   let party = $state<string[]>([]);
@@ -74,13 +76,13 @@
         {:else}<button onclick={() => activate(s)}>Activate</button>{/if}
       </div>
       {#if s.id === scene.id}
-        <div class="row">
+        {#if !playing}<div class="row">
           <button class="quiet" disabled={i === 0} aria-label="Move up" onclick={() => move(i, -1)}>▲</button>
           <button class="quiet" disabled={i === campaign.scenes.length - 1} aria-label="Move down" onclick={() => move(i, 1)}>▼</button>
           <span class="grow"></span>
           <button class="quiet" onclick={() => create({ type: 'scene.duplicate', id: s.id })}>Duplicate</button>
           <button class="quiet danger" disabled={s.id === campaign.activeScene} onclick={() => confirm(`Delete the scene "${s.name}" with everything on it?`) && game.send({ type: 'scene.delete', id: s.id })}>Delete</button>
-        </div>
+        </div>{/if}
         {#if s.id !== campaign.activeScene}
           <label class="check"><input type="checkbox" checked={campaign.nextScene === s.id} onchange={(e) => game.send({ type: 'campaign.change', change: { nextScene: e.currentTarget.checked ? s.id : null } })} /> Up next: load it in advance</label>
         {/if}
@@ -88,55 +90,63 @@
     </li>
   {/each}
 </ul>
-<div class="wrap">
-  <button class="primary" onclick={() => (picking = 'new')}>New from image…</button>
-  <button onclick={() => create({ type: 'scene.create', name: 'New scene', from: 'blank' })}>New blank</button>
-  <button onclick={() => create({ type: 'scene.create', name: 'Demo dungeon', from: 'demo' })}>New demo</button>
-</div>
+{#if !playing}
+  <div class="wrap">
+    <button class="primary" onclick={() => (picking = 'new')}>New from image…</button>
+    <button onclick={() => create({ type: 'scene.create', name: 'New scene', from: 'blank' })}>New blank</button>
+    <button onclick={() => create({ type: 'scene.create', name: 'Demo dungeon', from: 'demo' })}>New demo</button>
+  </div>
+{/if}
 
 <hr />
 <h2>This scene</h2>
-{#key scene.id}
-  <label class="field">Name<input value={scene.name} maxlength="80" onchange={(e) => (e.currentTarget.value.trim() ? game.edit({ type: 'scene.changed', change: { name: e.currentTarget.value.trim() } }) : (e.currentTarget.value = scene.name))} /></label>
-{/key}
+{#if !playing}
+  {#key scene.id}
+    <label class="field">Name<input value={scene.name} maxlength="80" onchange={(e) => (e.currentTarget.value.trim() ? game.edit({ type: 'scene.changed', change: { name: e.currentTarget.value.trim() } }) : (e.currentTarget.value = scene.name))} /></label>
+  {/key}
+{/if}
 <label class="field">Ambient light
   <select value={String(scene.ambient)} onchange={(e) => game.edit({ type: 'scene.changed', change: { ambient: Number(e.currentTarget.value) as Level } })}>
     {#each [2, 1, 0] as const as l}<option value={String(l)}>{LIGHT_LEVELS[l]}</option>{/each}
   </select>
 </label>
-<label class="field" title={RULES_HINT}>Light and vision rules
-  <select value={scene.ruleSet ?? ''} onchange={(e) => { game.edit({ type: 'scene.changed', change: { ruleSet: (e.currentTarget.value || null) as RuleSet | null } }); game.onNotice(RULES_HINT); }}>
-    <option value="">As the campaign ({RULE_SETS[campaign.ruleSet]})</option>
-    {#each Object.entries(RULE_SETS) as [k, label]}<option value={k}>{label}</option>{/each}
-  </select>
-</label>
+{#if !playing}
+  <label class="field" title={RULES_HINT}>Light and vision rules
+    <select value={scene.ruleSet ?? ''} onchange={(e) => { game.edit({ type: 'scene.changed', change: { ruleSet: (e.currentTarget.value || null) as RuleSet | null } }); game.onNotice(RULES_HINT); }}>
+      <option value="">As the campaign ({RULE_SETS[campaign.ruleSet]})</option>
+      {#each Object.entries(RULE_SETS) as [k, label]}<option value={k}>{label}</option>{/each}
+    </select>
+  </label>
+{/if}
 <div class="wrap">
-  <button aria-pressed={placing} onclick={onplacearrival}>Set arrival point</button>
+  {#if !playing}<button aria-pressed={placing} onclick={onplacearrival}>Set arrival point</button>{/if}
   <button onclick={() => confirm('Forget everything the party has explored here?') && game.edit({ type: 'exploration.reset', value: 0 })}>Reset fog</button>
   <button onclick={() => game.edit({ type: 'exploration.reset', value: 255 })}>Reveal map</button>
 </div>
 
-<h2>Map and grid</h2>
-<button onclick={() => (picking = 'replace')}>{scene.map ? 'Replace' : 'Choose'} map image…</button>
-{#if !scene.map}
+{#if !playing}
+  <h2>Map and grid</h2>
+  <button onclick={() => (picking = 'replace')}>{scene.map ? 'Replace' : 'Choose'} map image…</button>
+  {#if !scene.map}
+    <div class="pair">
+      <label class="field">Columns<input type="number" min="1" max="500" value={scene.cols} onchange={(e) => number(e, (cols) => game.send({ type: 'scene.layout', scene: scene.id, cols: Math.round(cols) }), scene.cols)} /></label>
+      <label class="field">Rows<input type="number" min="1" max="500" value={scene.rows} onchange={(e) => number(e, (rows) => game.send({ type: 'scene.layout', scene: scene.id, rows: Math.round(rows) }), scene.rows)} /></label>
+    </div>
+  {:else if scene.map.asset !== 'demo'}
+    <label class="field">Cell size in image pixels<input type="number" min="8" max="4000" step="any" value={scene.grid.size} onchange={(e) => number(e, (size) => grid({ size }), scene.grid.size)} /></label>
+    <div class="pair">
+      <label class="field">First line from left<input type="number" min="0" step="any" value={scene.grid.offsetX} onchange={(e) => number(e, (offsetX) => grid({ offsetX }), scene.grid.offsetX)} /></label>
+      <label class="field">First line from top<input type="number" min="0" step="any" value={scene.grid.offsetY} onchange={(e) => number(e, (offsetY) => grid({ offsetY }), scene.grid.offsetY)} /></label>
+    </div>
+    <p class="muted">{scene.cols} × {scene.rows} cells. Changing the cell size or offset resets explored areas if the number of cells changes.</p>
+  {/if}
   <div class="pair">
-    <label class="field">Columns<input type="number" min="1" max="500" value={scene.cols} onchange={(e) => number(e, (cols) => game.send({ type: 'scene.layout', scene: scene.id, cols: Math.round(cols) }), scene.cols)} /></label>
-    <label class="field">Rows<input type="number" min="1" max="500" value={scene.rows} onchange={(e) => number(e, (rows) => game.send({ type: 'scene.layout', scene: scene.id, rows: Math.round(rows) }), scene.rows)} /></label>
+    <label class="field">One cell is<input type="number" min="0.01" step="any" value={scene.grid.distance} onchange={(e) => number(e, (distance) => grid({ distance }), scene.grid.distance)} /></label>
+    <label class="field">Unit<input value={scene.grid.unit} maxlength="12" onchange={(e) => grid({ unit: e.currentTarget.value })} /></label>
   </div>
-{:else if scene.map.asset !== 'demo'}
-  <label class="field">Cell size in image pixels<input type="number" min="8" max="4000" step="any" value={scene.grid.size} onchange={(e) => number(e, (size) => grid({ size }), scene.grid.size)} /></label>
-  <div class="pair">
-    <label class="field">First line from left<input type="number" min="0" step="any" value={scene.grid.offsetX} onchange={(e) => number(e, (offsetX) => grid({ offsetX }), scene.grid.offsetX)} /></label>
-    <label class="field">First line from top<input type="number" min="0" step="any" value={scene.grid.offsetY} onchange={(e) => number(e, (offsetY) => grid({ offsetY }), scene.grid.offsetY)} /></label>
-  </div>
-  <p class="muted">{scene.cols} × {scene.rows} cells. Changing the cell size or offset resets explored areas if the number of cells changes.</p>
+  <label class="check"><input type="checkbox" checked={scene.grid.snap} onchange={(e) => grid({ snap: e.currentTarget.checked })} /> Snap to grid (Alt bypasses)</label>
+  <label class="check"><input type="checkbox" checked={scene.grid.hidden ?? false} onchange={(e) => grid({ hidden: e.currentTarget.checked })} /> Hide grid lines</label>
 {/if}
-<div class="pair">
-  <label class="field">One cell is<input type="number" min="0.01" step="any" value={scene.grid.distance} onchange={(e) => number(e, (distance) => grid({ distance }), scene.grid.distance)} /></label>
-  <label class="field">Unit<input value={scene.grid.unit} maxlength="12" onchange={(e) => grid({ unit: e.currentTarget.value })} /></label>
-</div>
-<label class="check"><input type="checkbox" checked={scene.grid.snap} onchange={(e) => grid({ snap: e.currentTarget.checked })} /> Snap to grid (Alt bypasses)</label>
-<label class="check"><input type="checkbox" checked={scene.grid.hidden ?? false} onchange={(e) => grid({ hidden: e.currentTarget.checked })} /> Hide grid lines</label>
 
 {#if picking}
   <ImagePicker campaign={campaign.id} kind="map" onclose={() => (picking = null)} onpick={(asset, image) => {

@@ -455,6 +455,39 @@ try {
   check('without editing tools', (await button(dm, /^Walls/).count()) === 0);
   await button(dm, 'Player view').click();
 
+  // The game phase hides what only serves to prepare
+  const builtWalls = await dm.evaluate(() => game.scene.walls.size);
+  await button(dm, 'Walls').click();
+  await button(dm, 'Game').click();
+  check('the game phase hides planning tools and ends the current one', (await button(dm, /^(Walls|Terrain|Elevation|Object|Campaign)$/).count()) === 0 && (await button(dm, /^(Token|Light|Note|Erase)$/).count()) === 4
+    && await dm.evaluate(() => view.tool === 'select' && !document.querySelector('.options')));
+  await dm.keyboard.press('w');
+  check('and their keys', await dm.evaluate(() => view.tool === 'select'));
+  await dm.evaluate(() => view.select([...game.scene.tokens.keys()][0], false));
+  await until('a token keeps its hit points but not its senses', dm, () => !!document.querySelector('[aria-label="Hit points"]') && !document.querySelector('.movers') && !document.body.textContent.includes('Party member'));
+  await shot(dm, 'e2e-3-dm-game-phase');
+  await dm.keyboard.press('Escape');
+  await dm.keyboard.down('Shift');
+  await click(dm, 7, 4);
+  check('walls cannot be selected', await dm.evaluate(() => view.selection.size === 0));
+  await click(dm, 4, 7);
+  await dm.keyboard.up('Shift');
+  check('doors can', await dm.evaluate(() => view.selection.size === 1));
+  await dm.keyboard.press('Delete');
+  await dm.keyboard.press('Escape');
+  await dm.keyboard.press('x');
+  await drag(dm, [7, 3.5], [7, 4.5]);
+  await dm.keyboard.press('Escape');
+  await dm.waitForTimeout(200);
+  check('but neither is deleted or erased', await dm.evaluate((n) => game.scene.walls.size === n, builtWalls));
+  await dm.reload();
+  await dm.waitForFunction(() => window.view);
+  check('the phase survives a reload', await dm.evaluate(() => view.playing) && (await button(dm, 'Walls').count()) === 0);
+  await button(dm, 'Plan').click();
+  check('planning brings everything back', (await button(dm, /^(Walls|Terrain|Elevation|Object|Campaign)$/).count()) === 5);
+  await dm.evaluate(() => view.centreOn(7.5, 7.5, 50));
+  await settle(dm);
+
   // Context menu
   await click(dm, 4, 7, { button: 'right' });
   await dm.getByRole('menuitem', { name: 'Open door' }).click();
@@ -612,6 +645,7 @@ try {
   };
   const camera = () => phone.evaluate(() => ({ ...view.camera }));
   await shot(phone, 'e2e-9-phone');
+  check('the bar of the DM fits in one row on a phone', await phone.evaluate(() => document.querySelector('.bar').offsetHeight < 60));
   check('panels start closed on a phone', (await bars(phone)) === '', await bars(phone));
 
   await swipe([6.5, 9.5], [7.5, 9.5]);

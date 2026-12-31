@@ -17,6 +17,8 @@
     light: Shine | null;
     rules: RuleSet;
     grid: Grid;
+    /** Leaves out what is only needed to prepare the game. */
+    playing?: boolean;
     ontoken: (change: Partial<Placeless<Token>>) => void;
     onobject: (change: Partial<Placeless<MapObject>>) => void;
     /** Whether it carries a light. */
@@ -29,7 +31,7 @@
     /** Comes before the light. */
     children?: Snippet;
   }
-  let { campaign, token, object, light, rules, grid, ontoken, onobject, oncarry, onlight, badge, top, children }: Props = $props();
+  let { campaign, token, object, light, rules, grid, playing = false, ontoken, onobject, oncarry, onlight, badge, top, children }: Props = $props();
   const uid = $props.id();
   let picking = $state(false);
 
@@ -65,7 +67,7 @@
   {/if}
 </div>
 {#if object}<label class="field">Note for the DM<textarea rows="3" maxlength="4000" value={object.note} onchange={(e) => onobject({ note: e.currentTarget.value })}></textarea></label>{/if}
-{#if token}
+{#if token && !playing}
   <hr />
   <label class="check"><input type="checkbox" checked={token.viewer} onchange={(e) => ontoken({ viewer: e.currentTarget.checked })} /> Party member: players see what it sees</label>
   {#if token.viewer}

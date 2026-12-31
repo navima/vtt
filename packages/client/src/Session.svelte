@@ -13,7 +13,7 @@
   import Scenes from './Scenes.svelte';
   import { createView } from './setup';
   import './ui.css';
-  import type { Hit, MapView, Placeable, Tool } from './view';
+  import { PLANNING_TOOLS, type Hit, type MapView, type Placeable, type Tool } from './view';
 
   const perf = new Perf();
   const game = new OnlineGame(perf, location.pathname.split('/')[2] ?? '');
@@ -34,15 +34,18 @@
   let rightWidth = $state(0);
   let columnsWidth = $state(0);
   let barWidth = $state(0);
+  let barHeight = $state(0);
   /** The note that was just placed, whose text comes next. */
   let written = $state('');
+  /** The phase is remembered on this device, for each campaign. */
+  const PHASE_KEY = `vtt-phase-${location.pathname.split('/')[2] ?? ''}`;
   let s = $state.raw(read());
 
   /** What the panels show. Taken anew after changes, so that the canvas never waits for them. */
   function read() {
     return {
       ready: game.ready, status: game.status, role: game.role, seatRole: game.seatRole, campaign: game.campaign, scene: game.scene,
-      presence: game.presence, tool: view?.tool ?? 'select', measureShape: view?.measureShape ?? 'line', wallKind: view?.wallKind ?? 'wall', wallSnap: view?.wallSnap ?? true, fog: view?.dmFog ?? true, drawPermanent: view?.drawPermanent ?? false,
+      presence: game.presence, tool: view?.tool ?? 'select', measureShape: view?.measureShape ?? 'line', wallKind: view?.wallKind ?? 'wall', wallSnap: view?.wallSnap ?? true, fog: view?.dmFog ?? true, playing: view?.playing ?? false, drawPermanent: view?.drawPermanent ?? false,
       terrainLevel: view?.terrainLevel ?? 1, groundHeight: view?.groundHeight ?? 1, paintArea: view?.paintArea ?? false,
       extend: view?.extend ?? false, free: view?.free ?? false, directed: view?.directed ?? false, drawingWall: view?.drawingWall ?? false,
       selection: view ? [...view.selection] : [],
@@ -50,12 +53,14 @@
   }
   const refresh = () => (s = read());
   const dm = $derived(s.role === 'dm');
+  /** The DM has finished preparing, so what is only needed for that is out of the way. */
+  const playing = $derived(dm && s.playing);
 
   const PANELS: [Panel, string, string][] = [
     ['selection', 'Selection', 'Selected token, object, wall, light or note. Appears while something is selected.'], ['initiative', 'Initiative', 'Initiative'], ['scene', 'Scene', 'Scenes, map and grid'],
     ['campaign', 'Campaign', 'Campaign settings, export and import'], ['people', 'People', 'Players, spectators and invite links'], ['prefabs', 'Prefabs', 'Tokens and objects to drag onto the map (B)'],
   ];
-  const panels = $derived(PANELS.filter(([p]) => dm || p === 'initiative'));
+  const panels = $derived(PANELS.filter(([p]) => (dm ? !playing || p !== 'campaign' : p === 'initiative')));
   /** A small screen has room for one. */
   const isOpen = (panel: Panel) => (small.current ? opened.at(-1) === panel : opened.includes(panel));
   /** The selection stays open but out of sight while there is none, and comes back with the next. */
@@ -91,6 +96,7 @@
       return;
     }
     const v = view;
+    if (game.seatRole === 'dm') v.setPlaying(localStorage.getItem(PHASE_KEY) === 'game');
     v.onUiChange = refresh;
     v.onNotice = showNotice;
     v.onPlace = place;
@@ -110,7 +116,7 @@
   onMount(() => () => dispose());
   // On a small screen, the heights of the rows in the styles below. An open panel there covers nearly half, so it does not count.
   $effect(() => view?.setCovered(small.current
-    ? { left: 0, right: 0, top: s.seatRole === 'dm' ? 116 : 60, bottom: 64 + (hasOptions ? 66 : 0) + (touch.current ? 60 : 0) }
+    ? { left: 0, right: 0, top: s.seatRole === 'dm' ? 62 + barHeight : 60, bottom: 64 + (hasOptions ? 66 : 0) + (touch.current ? 60 : 0) }
     : { left: leftWidth + 8, right: rightWidth + 8, top: s.seatRole === 'dm' ? 60 : 0, bottom: touch.current ? 64 : 0 }));
 
   function change(run: (v: MapView) => void) {
@@ -120,6 +126,10 @@
     refresh();
   }
   const toggleDirected = () => change((v) => v.setDirected(!v.directed));
+  function setPlaying(on: boolean) {
+    localStorage.setItem(PHASE_KEY, on ? 'game' : 'plan');
+    change((v) => v.setPlaying(on));
+  }
   const setTool = (tool: Tool) => change((v) => v.setTool(tool));
 
   function place(what: Placeable, [x, y]: Point) {
@@ -187,6 +197,7 @@
     }
     const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(s.role !== 'spectator' ? { x: 'erase' } : {}), ...(dm ? { p: 'ping', w: 'wall', g: 'terrain', z: 'elevation', t: 'token', o: 'object', l: 'light', a: 'note' } : {}) };
     const tool = tools[k];
+    if (tool && playing && PLANNING_TOOLS.includes(tool)) return;
     if (tool && (tool !== 'draw' || s.role !== 'spectator')) return setTool(tool);
     if (k === 'f') return change((v) => v.fitScene());
     if (k === 'c') return toggleDirected();
@@ -213,8 +224,8 @@
     ['elevation', 'Z', 'Elevation', 'Raise or lower the ground. Ground as high as someone\'s eyes blocks their sight, and light in the same way. Point at a cell to see its height. Esc during a drag cancels it.'],
     ['erase', 'X', 'Erase', 'Erase walls, doors, windows and permanent drawings. Click one or drag across several. One drag erases either walls or drawings, whichever it touches first. Esc during a drag keeps them.'],
   ];
-  const tools = $derived(TOOLS.filter(([t]) => dm || t === 'select' || t === 'measure' || ((t === 'draw' || t === 'erase') && s.role === 'player'))
-    .map((t): typeof t => (t[0] === 'erase' && !dm ? ['erase', 'X', 'Erase', 'Erase your own permanent drawings. Click one or drag across several. Esc during a drag keeps them.'] : t)));
+  const tools = $derived(TOOLS.filter(([t]) => (dm && !(playing && PLANNING_TOOLS.includes(t))) || t === 'select' || t === 'measure' || ((t === 'draw' || t === 'erase') && s.role === 'player'))
+    .map((t): typeof t => (t[0] === 'erase' && (!dm || playing) ? ['erase', 'X', 'Erase', `Erase ${dm ? '' : 'your own '}permanent drawings. Click one or drag across several. Esc during a drag keeps them.`] : t)));
   /** These leave the map as it is. The others change what is on it. */
   const LOOKING: readonly Tool[] = ['select', 'draw', 'measure', 'ping'];
   const lookingTools = $derived(tools.filter(([t]) => LOOKING.includes(t)));
@@ -232,6 +243,9 @@
   const lamp = $derived(menu?.hit?.kind === 'lights' ? s.scene.lights.get(menu.hit.id) : undefined);
   const menuTokens = $derived(menu ? s.selection.flatMap((id) => s.scene.tokens.get(id) ?? []) : []);
   const locked = $derived(s.ready && s.role !== 'dm' && !s.campaign.playerMovement);
+  /** During play, doors stay. */
+  const deletable = $derived(!playing || s.selection.some((id) => !s.scene.walls.has(id)));
+  const PHASES: [boolean, string, string][] = [[false, 'Plan', 'Prepare the game, with all tools and settings'], [true, 'Game', 'Run the game: hides what is only needed to prepare it, and protects walls and windows from changes']];
   const turnable = $derived(s.selection.some((id) => (s.scene.tokens.has(id) && game.canMove(id)) || (dm && s.scene.objects.has(id))));
   const act = (run: () => void) => () => { run(); menu = null; };
 </script>
@@ -304,8 +318,13 @@
 
     <div class="middle">
       {#if s.ready && view && s.seatRole === 'dm'}
-        <div class="panel bar" bind:offsetWidth={barWidth} style:left="clamp(8px, calc(50vw - {leftWidth + 8 + barWidth / 2}px), calc(100% - {barWidth + 8}px))">
-          <button class={{ locked: !s.campaign.playerMovement }} aria-pressed={s.campaign.playerMovement} title="Whether players can move their tokens (M)" onclick={toggleMovement}>Player movement: {s.campaign.playerMovement ? 'on' : 'off'}</button>
+        <div class="panel bar" bind:offsetWidth={barWidth} bind:offsetHeight={barHeight} style:left="clamp(8px, calc(50vw - {leftWidth + 8 + barWidth / 2}px), calc(100% - {barWidth + 8}px))">
+          {#if dm}
+            <div class="phase" role="group" aria-label="Phase">
+              {#each PHASES as [on, label, title] (label)}<button aria-pressed={s.playing === on} {title} onclick={() => setPlaying(on)}>{label}</button>{/each}
+            </div>
+          {/if}
+          <button class={{ locked: !s.campaign.playerMovement }} aria-pressed={s.campaign.playerMovement} title="Whether players can move their tokens (M)" aria-label="Player movement: {s.campaign.playerMovement ? 'on' : 'off'}" onclick={toggleMovement}>{small.current ? 'Movement' : 'Player movement'}: {s.campaign.playerMovement ? 'on' : 'off'}</button>
           <button aria-pressed={s.role !== 'dm'} onclick={() => change(() => game.preview(s.role === 'dm'))}>Player view</button>
           {#if dm}<label class="check"><input type="checkbox" checked={s.fog} onchange={(e) => change((v) => (v.dmFog = e.currentTarget.checked))} /> Fog</label>{/if}
           {#if s.scene.id !== s.campaign.activeScene}<span class="badge">Editing "{s.scene.name}", players are elsewhere</span>{/if}
@@ -336,15 +355,15 @@
             {#each shown as [panel, label] (panel)}
               <section class="dock column" aria-label={label} {@attach (e) => e.scrollIntoView({ block: 'nearest', inline: 'nearest' })}>
                 <header class="row"><h2 class="grow">{label}</h2>
-                  {#if panel === 'selection'}<button class="quiet danger" title="Delete (Del)" aria-label="Delete" onclick={() => view!.deleteSelection()}><Icon name="trash" size={16} /></button>{/if}
+                  {#if panel === 'selection' && deletable}<button class="quiet danger" title="Delete (Del)" aria-label="Delete" onclick={() => view!.deleteSelection()}><Icon name="trash" size={16} /></button>{/if}
                   <button class="quiet" title="Close" aria-label="Close {label.toLowerCase()}" onclick={() => closePanel(panel)}><Icon name="close" size={16} /></button></header>
                 {#if panel === 'selection'}
-                  <Inspector {game} {view} {written} onwritten={() => (written = '')} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} />
+                  <Inspector {game} {view} {playing} {written} onwritten={() => (written = '')} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} />
                 {:else if panel === 'initiative'}<Initiative {game} campaign={s.campaign} scene={s.scene} selection={s.selection} {dm} />
-                {:else if panel === 'scene'}<Scenes {game} campaign={s.campaign} scene={s.scene} placing={s.tool === 'arrival'} onplacearrival={() => setTool('arrival')} />
+                {:else if panel === 'scene'}<Scenes {game} {playing} campaign={s.campaign} scene={s.scene} placing={s.tool === 'arrival'} onplacearrival={() => setTool('arrival')} />
                 {:else if panel === 'campaign'}<Campaign {game} campaign={s.campaign} />
                 {:else if panel === 'people'}<People {game} campaign={s.campaign} presence={s.presence} />
-                {:else}<Prefabs {game} {view} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} onsave={savePrefab} onplace={placeCopy} />{/if}
+                {:else}<Prefabs {game} {view} {playing} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} onsave={savePrefab} onplace={placeCopy} />{/if}
               </section>
             {/each}
           </div>
@@ -365,9 +384,9 @@
         {#if menu.hit.kind === 'tokens' || menu.hit.kind === 'objects' || door?.kind === 'door'}<button role="menuitem" onclick={act(() => view!.toggleHidden())}>Hide or reveal</button>{/if}
         {#if menu.hit.kind === 'tokens' || menu.hit.kind === 'objects' || menu.hit.kind === 'notes'}<button role="menuitem" onclick={act(() => duplicate(s.selection))}>Duplicate</button>{/if}
         {#if menuTokens.length}<button role="menuitem" onclick={act(() => game.send({ type: 'initiative.save', entries: menuTokens.filter((t) => !s.campaign.initiative.entries.some((e) => e.token === t.id)).map((t) => ({ id: newId(), name: t.name || 'Unnamed', value: 0, token: t.id, hidden: t.hidden })) }))}>Add to initiative</button>{/if}
-        <button role="menuitem" class="danger" onclick={act(() => view!.deleteSelection())}>Delete</button>
+        {#if deletable}<button role="menuitem" class="danger" onclick={act(() => view!.deleteSelection())}>Delete</button>{/if}
       {:else}
-        {#each [['token', 'Token'], ['object', 'Object'], ['light', 'Light'], ['note', 'Note']] as const as [t, label]}<button role="menuitem" onclick={act(() => setTool(t))}>Place {label.toLowerCase()}</button>{/each}
+        {#each [['token', 'Token'], ['object', 'Object'], ['light', 'Light'], ['note', 'Note']] as const as [t, label]}{#if !playing || !PLANNING_TOOLS.includes(t)}<button role="menuitem" onclick={act(() => setTool(t))}>Place {label.toLowerCase()}</button>{/if}{/each}
       {/if}
     </div>
   {/if}
@@ -410,6 +429,10 @@
   .column { flex: none; width: 270px; padding: 0 10px 10px; display: grid; gap: 9px; align-content: start; grid-template-columns: minmax(0, 1fr); }
   .column header { position: sticky; top: 0; z-index: 1; margin: 0 -10px; padding: 7px 6px 7px 10px; background: #18181c; border-bottom: 1px solid var(--line); }
   .bar { position: absolute; top: 0; width: max-content; max-width: calc(100% - 16px); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; padding: 6px; }
+  .phase { display: flex; }
+  .phase button[aria-pressed='true'] { background: var(--accent); }
+  .phase button:first-child { border-radius: 5px 0 0 5px; }
+  .phase button:last-child { border-radius: 0 5px 5px 0; margin-left: -1px; }
   .bar .locked { background: #6b2f2f; border-color: #c96a6a; }
   .menu { position: absolute; width: 180px; padding: 5px; gap: 2px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.5); }
   .menu button { background: none; border-color: transparent; text-align: left; }
@@ -438,7 +461,7 @@
     .height .muted { display: none; }
     .rail { order: 1; align-self: flex-end; }
     .bar, .notices, .touch { position: static; translate: none; }
-    .bar { order: 2; align-self: flex-start; max-width: 100%; }
+    .bar { order: 2; align-self: flex-start; max-width: 100%; gap: 5px; }
     .notices { order: 3; margin-top: auto; align-self: center; }
     .columns { order: 4; align-items: stretch; flex: 0 1 auto; min-height: 100px; max-height: 40%; }
     .column { width: 100%; }
