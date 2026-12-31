@@ -71,8 +71,10 @@ const LONG_PRESS_MS = 500;
 /** How far from a small thing a finger may land and still hit it: in CSS pixels, and at most this many cells. */
 const TOUCH_REACH = 18;
 const TOUCH_REACH_CELLS = 0.8;
-/** Names are shown this far above the finger, which would cover them otherwise. */
+/** Names and distances are shown this far from the finger, which would cover them otherwise. */
 const TOUCH_TIP_OFFSET = 75;
+/** Distances stay this far below the top of the screen, clear of the buttons there, in CSS pixels. */
+const TOUCH_LABEL_TOP = 130;
 const HIDDEN_TINT = 0xd9a6ff;
 
 export class MapView {
@@ -683,7 +685,7 @@ export class MapView {
   }
 
   private drawDistances(rulers: readonly Ruler[]) {
-    const { labels, game } = this;
+    const { labels, game, drag } = this;
     const { distance, unit } = game.scene.grid;
     while (labels.children.length < rulers.length) {
       labels.addChild(new Text({ text: '', anchor: { x: 0.5, y: 1.4 }, style: { fontFamily: 'system-ui, sans-serif', fontSize: 30, fontWeight: '600', fill: 0xffffff, stroke: { color: 0x101014, width: 6 } } }));
@@ -693,9 +695,22 @@ export class MapView {
       label.visible = !!ruler;
       if (!ruler) return;
       label.text = `${Math.round(gridDistance(game.rules, ...ruler) * distance * 100) / 100} ${unit}`;
-      label.position.set(...ruler[1]);
       label.scale.set((devicePixelRatio * 0.6) / this.camera.scale);
+      // The own measurement comes last.
+      const own = i === rulers.length - 1 && (drag?.kind === 'measure' || drag?.kind === 'token');
+      const finger = own ? this.touches.get(this.dragPointer) : undefined;
+      label.position.set(...(finger ? this.besideFinger(finger) : ruler[1]));
     });
+  }
+
+  /** Where a label can be read while a finger is at this pixel: above it, or off to its side near the top of the screen. */
+  private besideFinger([x, y]: Point): Point {
+    const { camera } = this;
+    const offset = TOUCH_TIP_OFFSET * devicePixelRatio;
+    const top = TOUCH_LABEL_TOP * devicePixelRatio;
+    if (y - offset < top) x += x > this.width / 2 ? -offset : offset;
+    y = Math.max(y - offset, top);
+    return [x / camera.scale + camera.x, y / camera.scale + camera.y];
   }
 
   private pulseRevealed(event: SceneEvent) {

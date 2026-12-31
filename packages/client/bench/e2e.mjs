@@ -285,6 +285,26 @@ try {
   await tap(8.5, 5.5);
   await phone.getByRole('menuitem', { name: 'Duplicate' }).waitFor({ state: 'detached' });
 
+  // The finger must not cover the distance it measures
+  await button(phone, /^Measure/).tap();
+  const distanceAt = async (x, y) => {
+    await fingers('touchMove', [x, y]);
+    await settle(phone);
+    return phone.evaluate(([x, y]) => {
+      const { x: left, y: top, width, height } = view.labels.children.find((l) => l.visible).getBounds();
+      const [l, t, r, b] = [left, top, left + width, top + height].map((v) => v / devicePixelRatio);
+      return { l, t, r, b, clear: Math.hypot(Math.max(l - x, 0, x - r), Math.max(t - y, 0, y - b)), visible: [[l, t], [r, t], [l, b], [r, b]].every((p) => document.elementFromPoint(...p)?.tagName === 'CANVAS') };
+    }, [x, y]);
+  };
+  await fingers('touchStart', [200, 500]);
+  for (const [name, x, y] of [['above the finger', 250, 350], ['beside it at the top left', 40, 90], ['beside it at the top right', 350, 90], ['beside it further down', 60, 190]]) {
+    const label = await distanceAt(x, y);
+    check(`a distance is shown ${name}`, label.visible && label.clear > 25, label);
+    await shot(phone, `e2e-measure-${x}`);
+  }
+  await fingers('touchEnd');
+  await button(phone, /^Move/).tap();
+
   // Walls: a tap, a drag, and pinching in between
   const walls = await phone.evaluate(() => game.scene.walls.size);
   await button(phone, /^Walls/).tap();

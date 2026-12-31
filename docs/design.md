@@ -475,7 +475,7 @@ Annotations are freehand strokes that fade 5 seconds after the stroke ends.
 
 ### Measurements
 
-A measurement is a line with its length, shown while the pointer is held down.
+A measurement is a line with its length, shown while the pointer is held down. On a touchscreen the length is shown above the finger, or beside it at the top of the screen, so that the finger does not cover it.
 
 - Everyone on the same scene sees it as it is drawn. It is a transient message at 20 Hz, like a drag.
 - It disappears for everyone when it ends, including when the person measuring leaves, changes scene or is muted.
