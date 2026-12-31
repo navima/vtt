@@ -6,6 +6,7 @@ import fastifyStatic from '@fastify/static';
 import fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { WebSocketServer } from 'ws';
 import type { Membership } from '@vtt/shared';
+import { MAX_ARCHIVE_BYTES, exportCampaign, importCampaign } from './archive.ts';
 import { Assets, MAX_UPLOAD_BYTES } from './assets.ts';
 import { Rejection } from './commands.ts';
 import type { Login, Store } from './db.ts';
@@ -85,12 +86,19 @@ export async function startServer({ store, client, port, host, publicUrl, addres
     return reply.code(code).send({ error: code === 413 ? 'The file is too large' : code >= 500 ? 'The server could not do that' : error.message });
   });
 
-  app.post('/api/join', { bodyLimit: 1024 }, async (request, reply) => {
-    const secret = (request.body as { secret?: unknown } | null)?.secret;
-    const joined = typeof secret === 'string' ? store.redeem(secret) : null;
-    if (!joined) return reply.code(404).send({ error: 'This link is no longer valid. Ask the DM for a new one.' });
+  /** Exchanges an invite for a login, which the browser keeps as a cookie. */
+  function signIn(request: FastifyRequest, reply: FastifyReply, secret: string): string | null {
+    const joined = store.redeem(secret);
+    if (!joined) return null;
     const { campaign, cookie } = joined.login;
     reply.header('Set-Cookie', `${COOKIE}${campaign}=${cookie}; Path=/; HttpOnly; SameSite=Strict; Expires=${new Date(joined.expires).toUTCString()}${secure(request.raw) ? '; Secure' : ''}`);
+    return campaign;
+  }
+
+  app.post('/api/join', { bodyLimit: 1024 }, async (request, reply) => {
+    const secret = (request.body as { secret?: unknown } | null)?.secret;
+    const campaign = typeof secret === 'string' ? signIn(request, reply, secret) : null;
+    if (!campaign) return reply.code(404).send({ error: 'This link is no longer valid. Ask the DM for a new one.' });
     return { campaign };
   });
 
@@ -129,6 +137,25 @@ export async function startServer({ store, client, port, host, publicUrl, addres
     const image = await assets.add(request.body as Readable, query.kind, String(query.name ?? '').slice(0, 80));
     store.saveAsset(campaign, image);
     return image;
+  });
+
+  app.get('/api/campaigns/:campaign/export', { exposeHeadRoute: false }, async (request, reply) => {
+    const campaign = requireDm(request, reply);
+    if (!campaign) return reply;
+    rooms.get(campaign)?.saveExplored();
+    return reply.header('Cache-Control', 'no-store').header('Content-Disposition', 'attachment').type('application/zip').send(exportCampaign(store, assets, campaign));
+  });
+
+  /** Creates a new campaign, so it is open to whoever is already the DM of one here. */
+  app.post('/api/import', { bodyLimit: MAX_ARCHIVE_BYTES }, async (request, reply) => {
+    const isDm = [...cookies(request.raw).keys()].some((name) => {
+      const login = name.startsWith(COOKIE) ? loginFor(request.raw, name.slice(COOKIE.length)) : null;
+      return login && store.dmSeat(login.campaign) === login.seat;
+    });
+    if (!isDm) return reply.code(403).send({ error: 'Only a DM can do that' });
+    if (typeof (request.body as Readable | null)?.pipe !== 'function') return reply.code(415).send({ error: 'Send the file itself' });
+    const id = await assets.receive(request.body as Readable, MAX_ARCHIVE_BYTES, '', (file) => importCampaign(store, assets, file));
+    return { campaign: signIn(request, reply, store.createInvite(store.dmSeat(id)))! };
   });
 
   await app.register(fastifyStatic, {

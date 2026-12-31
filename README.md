@@ -63,6 +63,10 @@ npm start -- backup path/to/empty/directory
 
 This also works while the server runs. To restore, stop the server and use the copy as the data directory. With Docker, run `docker exec vtt node packages/server/src/main.ts backup /data/backup-1`, then `docker cp vtt:/data/backup-1 .`.
 
+### Moving a campaign
+
+In the DM's "Scenes" panel, under "Campaign", **Export** saves the campaign as a zip file: scenes, explored areas, images, seats, token grants and initiative. **Import…** adds such a file as a new campaign, on the same or another server, and makes you its DM. Existing campaigns are not changed. Invite links and logins are not in the file, so create new links for the players under "People". The file contains hidden things and DM notes.
+
 ### More campaigns
 
 `npm start -- create "Name"` creates another campaign and prints its DM link. `npm start -- help` lists all commands.

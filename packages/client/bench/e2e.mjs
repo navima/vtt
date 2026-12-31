@@ -80,7 +80,7 @@ try {
   await button(dm, 'Scenes').click();
   for (const name of ['Forest', 'Crypt']) {
     await button(dm, 'New from image…').click();
-    await dm.locator('input[type=file]').setInputFiles(maps[name]);
+    await dm.locator('dialog input[type=file]').setInputFiles(maps[name]);
     await dm.waitForFunction((n) => game.scene.name === n && !document.querySelector('dialog[open]'), name);
   }
   await settle(dm);
@@ -338,6 +338,27 @@ try {
   const same = await Promise.all([dm, player, spectator].map((p) => p.evaluate(() => JSON.stringify([[...game.scene.tokens.values()], [...game.scene.walls.values()], game.scene.name]))));
   await player.waitForTimeout(200);
   check('everyone has the same state', new Set(await Promise.all([dm, player, spectator].map((p) => p.evaluate(() => JSON.stringify([[...game.scene.tokens.values()], game.scene.name]))))).size === 1, same);
+
+  // Export and import, in a second window of the DM
+  const second = await dm.context().newPage();
+  second.on('pageerror', (e) => errors.push(`import: ${e.stack}`));
+  await second.goto(dm.url());
+  await button(second, 'Scenes').click();
+  const [download] = await Promise.all([second.waitForEvent('download'), second.getByRole('link', { name: 'Export' }).click()]);
+  check('the export is named after the campaign', download.suggestedFilename() === 'E2E.zip', download.suggestedFilename());
+  const archive = join(data, 'E2E.zip');
+  await download.saveAs(archive);
+  await second.getByLabel('Campaign file').setInputFiles(maps.Crypt);
+  await second.getByRole('alert').waitFor();
+  check('a wrong file is refused with a reason', (await second.getByRole('alert').textContent()).includes('not a campaign export'));
+  await second.getByRole('button', { name: 'Import…' }).scrollIntoViewIfNeeded();
+  await shot(second, 'e2e-8-import');
+  await second.getByLabel('Campaign file').setInputFiles(archive);
+  await second.waitForURL((url) => /^\/c\/./.test(url.pathname) && url.href !== dm.url(), { timeout: 15_000 });
+  await until('an imported campaign opens as a copy', second, () => window.view && game.campaign?.name === 'E2E' && game.scene.name === 'Forest' && game.seatRole === 'dm');
+  await settle(second);
+  check('with its map', await second.evaluate(() => view.tiles.container.children.length > 0));
+  await second.close();
 
   // Losing access
   await button(dm, 'People').click();

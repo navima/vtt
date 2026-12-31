@@ -91,15 +91,24 @@ export class Store {
       { id: newId(), name: 'DM', role: 'dm', colour: SEAT_COLOURS[0]!, muted: false },
       { id: newId(), name: 'Spectators', role: 'spectator', colour: 0xb0b0b0, muted: false },
     ];
-    this.transaction(() => {
-      this.db.prepare('INSERT INTO campaign VALUES (?, ?)').run(id, '{}');
-      this.saveCampaign({
-        id, name, activeScene: scene.id, nextScene: null, ruleSet: 'dnd5e', playerMovement: true, grants: new Map(),
-        seats: new Map(seats.map((s) => [s.id, s])), scenes: [{ id: scene.id, name: scene.name, map: scene.map }], initiative: NO_INITIATIVE,
-      });
-      this.saveScene(id, scene);
-    });
+    this.addCampaign({
+      id, name, activeScene: scene.id, nextScene: null, ruleSet: 'dnd5e', playerMovement: true, grants: new Map(),
+      seats: new Map(seats.map((s) => [s.id, s])), scenes: [{ id: scene.id, name: scene.name, map: scene.map }], initiative: NO_INITIATIVE,
+    }, [{ scene, explored: null }]);
     return id;
+  }
+
+  /** Images are listed newest first, as assets() returns them. */
+  addCampaign(campaign: CampaignState, scenes: readonly { scene: SceneState; explored: Uint8Array | null }[], images: readonly UploadedImage[] = []) {
+    this.transaction(() => {
+      this.db.prepare('INSERT INTO campaign VALUES (?, ?)').run(campaign.id, '{}');
+      this.saveCampaign(campaign);
+      for (const { scene, explored } of scenes) {
+        this.saveScene(campaign.id, scene);
+        if (explored) this.saveExplored(scene.id, explored);
+      }
+      for (const image of [...images].reverse()) this.saveAsset(campaign.id, image);
+    });
   }
 
   loadCampaign(id: string): CampaignState | null {

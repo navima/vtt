@@ -21,6 +21,10 @@ export const upload = (campaign: string, kind: UploadedImage['kind'], file: File
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
   });
 
+export const exportUrl = (campaign: string) => `/api/campaigns/${campaign}/export`;
+export const importCampaign = (file: File) =>
+  call<{ campaign: string }>('/api/import', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+
 export const baseName = (file: string) => file.replace(/\.[^.]*$/, '').slice(0, 80) || 'Untitled';
 
 /** Small version of an uploaded image. */

@@ -432,7 +432,7 @@ Moving to server-side hiding later would mean filtering events and snapshots per
 
 - The WebSocket handshake checks the `Origin` header.
 - Commands are rate-limited per connection and limited in size.
-- Only the DM can upload. Images are decoded and re-encoded, and SVG is refused.
+- Only the DM can upload. Images are decoded and re-encoded, and SVG is refused. Imported campaigns hold images that are already converted, which are checked instead (section 10).
 - Internet-facing servers should run behind a TLS reverse proxy such as Caddy.
 
 ## 9. Feature details
@@ -500,6 +500,16 @@ Positions are stored as continuous coordinates in cell units. Snapping is a clie
 SQLite runs in WAL mode. Each command commits before its event is broadcast. The explored bitmap is the exception: it is saved at most every 5 seconds and on shutdown, so a crash can lose a few seconds of exploration.
 
 Tiles and images are named by content hash and served with permanent cache headers. The database and assets live in one data directory.
+
+### Exported campaigns
+
+The DM can export a campaign as a zip file and import it on any server.
+
+- `campaign.json` holds a format version, the campaign with its seats, and the list of images. `scenes/<id>.json` holds a scene with its items and explored areas. `assets/` holds tiles and images as they are stored, because uploaded originals are not kept.
+- Invites and logins are left out. The person importing becomes the DM of the new campaign.
+- An import always creates a new campaign, with new IDs for the campaign, its scenes and its seats. It never changes an existing one. Any DM on the server can import.
+- The file is not trusted. Everything in it is checked against a schema, only files that the image list calls for are read, and each must be a WebP image of tile size. An image whose ID already exists on the server is not replaced.
+- Exports are streamed, and imports are kept on disk while they are read. The limit is 4 GB.
 
 ## 11. Testing
 

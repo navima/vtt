@@ -333,7 +333,7 @@ export class Room {
     });
   }
 
-  private saveExplored() {
+  saveExplored() {
     for (const [id, s] of this.scenes) {
       const { exploration } = s.tracker;
       if (exploration.version === s.savedVersion) continue;

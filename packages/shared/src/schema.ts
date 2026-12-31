@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { MAX_CELLS } from './layout.ts';
-import type { ClientMessage, Command } from './protocol.ts';
-import type { Grid, InitiativeEntry, Light, MapObject, SceneEdit, Token, Wall } from './types.ts';
+import type { ClientMessage, Command, UploadedImage, WireCampaign, WireScene } from './protocol.ts';
+import type { Grid, InitiativeEntry, Light, MapImage, MapObject, SceneEdit, Seat, Token, Wall } from './types.ts';
 
-/** Checks everything a client sends. Only the server needs this, so it is not part of the index. */
+/** Checks everything a client sends, and campaigns that are imported. Only the server needs this, so it is not part of the index. */
 
 const id = z.string().regex(/^[\w-]{1,40}$/);
 const name = z.string().trim().max(80);
@@ -107,3 +107,52 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
   z.strictObject({ t: z.literal('measure'), ruler: z.tuple([point, point]).readonly().nullable() }),
   z.strictObject({ t: z.literal('ping') }),
 ]) satisfies z.ZodType<ClientMessage>;
+
+// ---- Exported campaigns ----
+
+/** The version goes up when older programs could no longer read the files. */
+export const CAMPAIGN_FORMAT = { format: 'vtt-campaign', version: 1 } as const;
+
+export interface CampaignFile {
+  format: typeof CAMPAIGN_FORMAT.format;
+  version: typeof CAMPAIGN_FORMAT.version;
+  campaign: WireCampaign;
+  assets: readonly UploadedImage[];
+}
+export interface SceneFile {
+  scene: WireScene;
+  /** Encoded by encodeExplored, as base64. */
+  explored: string | null;
+}
+
+const pixels = z.number().int().min(1).max(16_000);
+const levels = z.number().int().min(1).max(8);
+const mapImage = z.strictObject({ asset: z.union([z.literal('demo'), asset]), width: pixels, height: pixels, levels }) satisfies z.ZodType<MapImage>;
+const seat = z.strictObject({
+  id, name: title, role: z.enum(['dm', 'player', 'spectator']), colour: z.number().int().min(0).max(0xffffff), muted: z.boolean(),
+}) satisfies z.ZodType<Seat>;
+/** Repeated grid changes can move the ends of walls further out than a client may place them. */
+const storedWall = wall.extend({ x1: z.number(), y1: z.number(), x2: z.number(), y2: z.number() });
+
+export const campaignFileSchema = z.strictObject({
+  format: z.literal(CAMPAIGN_FORMAT.format),
+  version: z.literal(CAMPAIGN_FORMAT.version),
+  campaign: z.strictObject({
+    // Names given on the command line can be longer than the 80 characters allowed elsewhere.
+    id, name: z.string().trim().min(1), activeScene: id, nextScene: id.nullable(), ruleSet, playerMovement: z.boolean(),
+    grants: list(z.tuple([id, list(id, 100)]).readonly(), 20_000),
+    seats: list(seat, 100),
+    scenes: list(z.strictObject({ id, name: title, map: mapImage.nullable() }), 1000),
+    initiative: z.strictObject({ round: z.number().int(), current: id.nullable(), entries: list(entry, 200) }),
+  }),
+  assets: list(z.strictObject({ id: asset, kind: z.enum(['map', 'image']), name: z.string().max(80), width: pixels, height: pixels, levels }), 10_000),
+}) satisfies z.ZodType<CampaignFile>;
+
+export const sceneFileSchema = z.strictObject({
+  scene: z.strictObject({
+    id, name: title, cols: cells, rows: cells, map: mapImage.nullable(), grid, arrival: point, ambient: level, ruleSet: ruleSet.nullable(),
+    // Bringing the party to a full scene can exceed the limits for adding items.
+    walls: list(storedWall, 10_000), tokens: list(token, 10_000), objects: list(object, 10_000), lights: list(light, 10_000),
+  }),
+  explored: z.string().nullable(),
+}) satisfies z.ZodType<SceneFile>;
