@@ -192,7 +192,13 @@ try {
   await dm.getByLabel('Name', { exact: true }).first().press('Enter');
   await dm.getByLabel('Party member: players see what it sees').check();
   await dm.getByLabel('Alice').check();
-  await dm.getByLabel('Carries a light').check();
+  await dm.getByLabel('Carries a light').click();
+  await until('a click on the torch lights it', dm, (on) => [...game.scene.lights.values()].filter((l) => l.carrier).map((l) => l.on).join() === on, 'true');
+  await shot(dm, 'e2e-torch-lit');
+  await dm.getByLabel('Carries a light').click();
+  await until('another click puts it out', dm, (on) => [...game.scene.lights.values()].filter((l) => l.carrier).map((l) => l.on).join() === on, 'false');
+  await shot(dm, 'e2e-torch-out');
+  await dm.getByLabel('Carries a light').click();
   await dm.evaluate(() => document.activeElement.blur());
   await dm.keyboard.press('Escape');
   await dm.keyboard.press('o');

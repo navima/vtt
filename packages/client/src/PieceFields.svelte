@@ -3,6 +3,7 @@
   import type { Snippet } from 'svelte';
   import { pictureUrl } from './art';
   import { number } from './fields';
+  import Icon from './Icon.svelte';
   import ImagePicker from './ImagePicker.svelte';
   import LightFields from './LightFields.svelte';
   import StatFields from './StatFields.svelte';
@@ -21,8 +22,8 @@
     playing?: boolean;
     ontoken: (change: Partial<Placeless<Token>>) => void;
     onobject: (change: Partial<Placeless<MapObject>>) => void;
-    /** Whether it carries a light. */
-    oncarry: (on: boolean) => void;
+    /** Gives it a light, switched on. Only for pieces without one. */
+    oncarry: () => void;
     onlight: (change: Partial<Shine>) => void;
     /** Comes after the name, in the same row. */
     badge?: Snippet;
@@ -79,10 +80,10 @@
 {@render children?.()}
 <hr />
 <div class="row">
-  <label class="check grow"><input type="checkbox" checked={!!light} onchange={(e) => oncarry(e.currentTarget.checked)} /> Carries a light</label>
-  {#if light}<label class="check"><input type="checkbox" checked={light.on} onchange={(e) => onlight({ on: e.currentTarget.checked })} /> Switched on</label>{/if}
+  <button class={['quiet', { lit: light?.on }]} title={light?.on ? 'Put out the light' : 'Light a torch'} aria-label="Carries a light" aria-pressed={light?.on ?? false}
+    onclick={() => (light ? onlight({ on: !light.on }) : oncarry())}><Icon name={light?.on ? 'torchLit' : 'torch'} size={24} /></button>
+  {#if light?.on}<div class="grow"><LightFields {light} hint={cellsHint} onchange={onlight} /></div>{/if}
 </div>
-{#if light}<LightFields {light} hint={cellsHint} onchange={onlight} />{/if}
 
 {#if picking}
   <ImagePicker {campaign} kind={token ? 'tokens' : 'objects'} onclose={() => (picking = false)} onpick={(image) => change({ image })} />
@@ -92,6 +93,7 @@
   .picture { flex: none; width: 40px; height: 40px; padding: 2px; }
   .picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
   .name { font-weight: 600; }
+  .lit { color: #ffb04a; }
   .range { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 6px; align-items: center; }
   .range label { color: var(--muted); }
   .range select:last-child { grid-column: 2 / -1; }

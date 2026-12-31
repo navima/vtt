@@ -93,7 +93,7 @@
   {#key edited.id}
     <PieceFields campaign={campaign.id} token={edited.kind === 'tokens' ? edited.item : undefined} object={edited.kind === 'objects' ? edited.item : undefined}
       light={edited.light} {rules} grid={scene.grid} ontoken={change} onobject={change}
-      oncarry={(on) => save({ ...edited!, light: on ? { bright: 4, low: 8, on: true } : null })}
+      oncarry={() => save({ ...edited!, light: { bright: 4, low: 8, on: true } })}
       onlight={(c) => save({ ...edited!, light: { ...edited!.light!, ...c } })}>
       <label class="check"><input type="checkbox" checked={edited.item.hidden} onchange={(e) => change({ hidden: e.currentTarget.checked })} /> Starts hidden from players</label>
     </PieceFields>

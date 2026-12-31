@@ -61,9 +61,8 @@
     const seats = on ? [...controllers, seat] : controllers.filter((s) => s !== seat);
     game.send({ type: 'token.grant', token: token!.id, seats });
   }
-  function carryLight(on: boolean) {
-    if (on) game.edit({ type: 'items.added', kind: 'lights', items: [{ id: newId(), x: piece!.x, y: piece!.y, carrier: piece!.id, bright: 4, low: 8, on: true }] });
-    else game.edit({ type: 'items.removed', kind: 'lights', ids: [light!.id] });
+  function carryLight() {
+    game.edit({ type: 'items.added', kind: 'lights', items: [{ id: newId(), x: piece!.x, y: piece!.y, carrier: piece!.id, bright: 4, low: 8, on: true }] });
   }
   const cellsHint = $derived(`In cells of ${scene.grid.distance} ${scene.grid.unit}`);
 </script>
