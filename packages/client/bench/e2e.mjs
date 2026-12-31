@@ -505,6 +505,8 @@ try {
   await shot(spectator, 'e2e-13-directed');
   await dm.evaluate(() => game.edit({ type: 'items.removed', kind: 'tokens', ids: ['near', 'far', 'lurking'] }));
   await until('and comes closer again', spectator, (s) => !view.framing && Math.abs(view.camera.scale / s - 1) < 0.01, close);
+  await spectator.evaluate((s) => { const [t] = game.scene.tokens.values(); view.centreOn(t.x, t.y, s * 0.75); }, close);
+  await until('it also comes closer when the picture is only somewhat small', spectator, (s) => view.directed && !view.framing && Math.abs(view.camera.scale / s - 1) < 0.01, close);
   await spectator.mouse.move(400, 450);
   await spectator.mouse.wheel(0, 100);
   await until('zooming by hand turns it off', spectator, () => !view.directed);

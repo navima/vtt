@@ -99,7 +99,7 @@ const DIRECTED_MARGIN = 2;
 /** It moves once a token is closer than this to the edge, in cells. */
 const DIRECTED_EDGE = 0.5;
 /** It moves closer once the picture is this much smaller than it could be. */
-const DIRECTED_ZOOM_IN = 0.6;
+const DIRECTED_ZOOM_IN = 0.85;
 /** It shows at least this many cells across the shorter side, like the first view of the party. */
 const PARTY_CELLS = 18;
 /** Time constant of its movement. */

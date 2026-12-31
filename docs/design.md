@@ -498,7 +498,7 @@ A measurement is a line with its length, shown while the pointer is held down. O
 Anyone can let the camera direct itself, for example on a shared screen at the table. It is a setting of the screen, not of the campaign, and is never sent to others.
 
 - It keeps in view every token that players can currently see: party members and visible creatures, but nothing hidden. This holds for the DM too, so the DM's camera matches what matters to the players.
-- It rests while all of these tokens are on the screen and clear of the panels. It moves when one leaves, or when they have come so close together that the picture could be much larger.
+- It rests while all of these tokens are on the screen and clear of the panels. It moves when one leaves, or when they have come close enough together that the picture could be noticeably larger.
 - It follows live drags by others, but holds still while the user's own pointer is dragging something or a wall is being drawn.
 - Panning, zooming or fitting the map by hand turns it off.
 
