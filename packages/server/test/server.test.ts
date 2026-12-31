@@ -287,6 +287,27 @@ describe('permissions', () => {
     expect(store.loadScene(scene)!.scene).toMatchObject({ ambient: 1, terrain });
   });
 
+  it('keeps elevation, which only the DM can change', async () => {
+    const { dm, alice, spectator } = await party();
+    const scene = dm.scene.id;
+    const paint = (c: TestClient, height: any, runs: any) => c.command({ type: 'scene.edit', scene, events: [{ type: 'ground.painted', height, runs }] });
+    await expect(paint(alice, 1, [[1, 1, 3]])).rejects.toThrow('Only the DM');
+    await paint(dm, 2.5, [[1, 1, 3]]);
+    await paint(dm, -1, [[2, 1, 1]]);
+    const ground = [[1, 1, 1, 2.5], [2, 1, 1, -1], [3, 1, 1, 2.5]];
+    await spectator.sync();
+    expect(spectator.scene.ground).toEqual(ground);
+    expect(store.loadScene(scene)!.scene.ground).toEqual(ground);
+    for (const height of [51, -51, 0.3, '1', null]) await expect(paint(dm, height, [[1, 1, 1]])).rejects.toThrow('not valid');
+
+    const { id } = [...dm.scene.tokens.values()][0]!;
+    const fly = (elevation: number) => dm.command({ type: 'scene.edit', scene, events: [{ type: 'item.changed', kind: 'tokens', id, change: { elevation } }] });
+    await fly(6);
+    await expect(fly(-1)).rejects.toThrow('not valid');
+    await spectator.sync();
+    expect(spectator.scene.tokens.get(id)!.elevation).toBe(6);
+  });
+
   it('shows measurements to the others on the scene until they end', async () => {
     const { dm, alice, bob, spectator } = await party();
     const measure = async (c: TestClient, ruler: unknown = [[1.5, 1.5], [4.5, 1.5]]) => { c.raw({ t: 'measure', ruler }); await c.sync(); };

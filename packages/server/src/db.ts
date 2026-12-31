@@ -145,13 +145,13 @@ export class Store {
     for (const i of this.db.prepare('SELECT kind, id, data FROM item WHERE scene = ? ORDER BY rowid').all(id) as { kind: ItemKind; id: string; data: string }[]) {
       items[i.kind].set(i.id, JSON.parse(i.data));
     }
-    return { scene: { terrain: [], ...JSON.parse(row.data), ...items }, explored: row.explored };
+    return { scene: { terrain: [], ground: [], ...JSON.parse(row.data), ...items }, explored: row.explored };
   }
 
   /** Writes only what differs from `before`, found by identity. */
   saveScene(campaign: string, scene: SceneState, before?: SceneState) {
     const { walls, tokens, objects, lights, notes, drawings, ...rest } = scene;
-    // Most changes are to items, and terrain can make the rest large.
+    // Most changes are to items, and terrain and elevation can make the rest large.
     if (!before || Object.entries(rest).some(([key, value]) => before[key as keyof SceneState] !== value)) {
       this.db.prepare('INSERT INTO scene (id, campaign, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data').run(scene.id, campaign, JSON.stringify(rest));
     }

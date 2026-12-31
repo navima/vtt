@@ -101,9 +101,12 @@ export class Exploration {
   }
 
   private run({ vision, tokenId, x, y }: Task) {
-    const { segments, cols, rows } = vision;
-    const at = (radius: number) => computeVisibility(segments, x, y, radius, cols, rows);
+    const { sightlines, cols, rows } = vision;
     const viewer = vision.viewers.find((v) => v.id === tokenId);
+    const { stance } = viewer ?? vision.lights.find((l) => l.carrier === tokenId)!;
+    // The ground can rise and fall along the way.
+    const segments = sightlines.segments(sightlines.limit(sightlines.groundUnder(x, y, stance.size) + stance.rise));
+    const at = (radius: number) => computeVisibility(segments, x, y, radius, cols, rows);
     const own = viewer && { ...viewer, polygon: at(viewer.polygon.radius) };
     const carried = vision.lights
       .filter((l) => l.carrier === tokenId)

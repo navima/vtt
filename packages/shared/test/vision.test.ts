@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_GRID, Exploration, NO_INITIATIVE, TEST_SCENES, VisionEngine, angleKey, applyEvent, blocksSight, buildSegments, canMoveToken, computeVisibility,
+  DEFAULT_GRID, Exploration, NO_INITIATIVE, TEST_SCENES, VisionEngine, angleKey, applyEvent, blocksSight, buildSegments, canMoveToken, cliffs, computeVisibility, groundUnder, paintGround,
   createTestScene, lightLevelAt, pathBlocked, perceivedAt, perceivedToken, polygonContains, random,
   type CampaignState, type Light, type SceneState, type Token, type Wall,
 } from '../src/index';
@@ -12,8 +12,8 @@ const token = (id: string, x: number, y: number, extra: Partial<Token> = {}): To
 const light = (id: string, x: number, y: number, extra: Partial<Light> = {}): Light =>
   ({ id, x, y, carrier: null, bright: 2, low: 4, on: true, ...extra });
 const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((i) => [i.id, i]));
-const scene = (o: { walls?: Wall[]; tokens?: Token[]; lights?: Light[]; ambient?: 0 | 1 | 2 }): SceneState => ({
-  id: 's', name: 's', cols: 20, rows: 20, map: null, grid: DEFAULT_GRID, arrival: [10, 10], ambient: o.ambient ?? 2, ruleSet: null, terrain: [],
+const scene = (o: { walls?: Wall[]; tokens?: Token[]; lights?: Light[]; ambient?: 0 | 1 | 2; ground?: SceneState['ground'] }): SceneState => ({
+  id: 's', name: 's', cols: 20, rows: 20, map: null, grid: DEFAULT_GRID, arrival: [10, 10], ambient: o.ambient ?? 2, ruleSet: null, terrain: [], ground: o.ground ?? [],
   walls: byId(o.walls ?? []), tokens: byId(o.tokens ?? []), objects: new Map(), lights: byId(o.lights ?? []), notes: new Map(), drawings: new Map(),
 });
 
@@ -157,6 +157,168 @@ describe('light and senses', () => {
     const v = new VisionEngine().update(s, 'dnd5e');
     expect(perceivedAt(v, 11, 5.6).level).toBe(0);
     expect(perceivedToken(v, { x: 11, y: 5.6, size: 1 }).level).toBe(2);
+  });
+});
+
+describe('elevation', () => {
+  /** Ground of the given height from x1 up to x2 over the whole map. */
+  const band = (x1: number, x2: number, height: number) => Array.from({ length: 20 }, (_, y) => [x1, y, x2 - x1, height] as const);
+  const look = (s: SceneState) => new VisionEngine().update(s, 'dnd5e');
+
+  it('is blocked by ground as high as the eye, and looks down freely', () => {
+    const level = (viewer: number, x: number, height: number, extra: Partial<Token> = {}) =>
+      perceivedAt(look(scene({ tokens: [token('v', viewer, 5.5, extra)], ground: band(10, 15, height) })), x, 5.5).level;
+    // From below: neither the plateau nor what lies behind it.
+    expect([level(5.5, 9.9, 2), level(5.5, 10.1, 2), level(5.5, 17, 2)]).toEqual([2, 0, 0]);
+    // From above: everything, on both sides.
+    expect([level(12.5, 5, 2), level(12.5, 14, 2), level(12.5, 17, 2)]).toEqual([2, 2, 2]);
+    // Steps lower than the creature are no obstacle.
+    expect([level(5.5, 12, 0.5), level(5.5, 12, 1), level(5.5, 12, 1, { size: 2 })]).toEqual([2, 0, 2]);
+    // Flying above it.
+    expect([level(5.5, 12, 2, { elevation: 1 }), level(5.5, 12, 2, { elevation: 1.5 })]).toEqual([0, 2]);
+    // Out of a pit, and into it.
+    expect([level(12.5, 14, -1), level(12.5, 17, -1), level(5.5, 12, -1)]).toEqual([2, 0, 2]);
+  });
+
+  it('does not see through walls from above', () => {
+    const v = look(scene({ tokens: [token('v', 12.5, 5.5, { elevation: 9 })], ground: band(10, 15, 2), walls: [wall('w', 7, 0, 7, 20)] }));
+    expect([perceivedAt(v, 8, 5.5).level, perceivedAt(v, 6, 5.5).level]).toEqual([2, 0]);
+  });
+
+  it('limits light in the same way', () => {
+    const ground = band(10, 15, 2);
+    const lit = (l: Light, x: number, tokens: Token[] = []) => lightLevelAt(look(scene({ ambient: 0, ground, lights: [l], tokens })), x, 5.5);
+    expect([lit(light('a', 9.5, 5.5), 9), lit(light('a', 9.5, 5.5), 10.5)]).toEqual([2, 0]);
+    expect([lit(light('a', 10.5, 5.5), 9), lit(light('a', 10.5, 5.5), 11)]).toEqual([2, 2]);
+    expect(lit(light('a', 9.5, 5.5, { elevation: 1.5 }), 10.5)).toBe(2);
+    const carrier = token('c', 9.5, 5.5, { viewer: false, elevation: 1.5 });
+    expect(lit(light('a', 0, 0, { carrier: 'c' }), 10.5, [carrier])).toBe(2);
+  });
+
+  it('shows creatures at the edge of a cliff or in the air', () => {
+    const seen = (t: { x: number; elevation?: number }, o: Partial<Parameters<typeof scene>[0]> = {}) =>
+      perceivedToken(look(scene({ tokens: [token('v', 5.5, 5.5)], ground: band(10, 18, 2), ...o })), { y: 5.5, size: 1, ...t }).level;
+    expect([seen({ x: 10.5 }), seen({ x: 17.5 }), seen({ x: 17.5, elevation: 5 })]).toEqual([2, 0, 2]);
+    // Behind the plateau
+    expect([seen({ x: 19.5 }), seen({ x: 19.5, elevation: 5 })]).toEqual([0, 2]);
+    expect(seen({ x: 10.5 }, { walls: [wall('w', 7, 0, 7, 20)] })).toBe(0);
+    expect(seen({ x: 10.5 }, { tokens: [token('v', 5.5, 5.5, { sight: 4 })] })).toBe(0);
+    // Light has to get there too.
+    expect(seen({ x: 10.5 }, { ambient: 0 })).toBe(0);
+    expect(seen({ x: 10.5 }, { ambient: 0, lights: [light('l', 7.5, 5.5)] })).toBe(1);
+  });
+
+  it('stands on the highest cell covered', () => {
+    const s = scene({ ground: [[3, 3, 1, 2], [0, 0, 1, -1]] });
+    expect([groundUnder(s, 3.5, 3.5), groundUnder(s, 2.5, 3.5), groundUnder(s, 3, 3.5), groundUnder(s, 3, 3, 2), groundUnder(s, 5.5, 3.5, 3)]).toEqual([2, 0, 2, 2, 0]);
+    expect([groundUnder(s, 0.5, 0.5), groundUnder(s, 0.5, 0.5, 0.5), groundUnder(s, 20, 20)]).toEqual([-1, -1, 0]);
+  });
+
+  it('traces cliffs as lines that meet only at their ends', () => {
+    // Two squares that touch at a corner
+    const heights = new Float32Array(16);
+    heights[5] = heights[10] = 3;
+    const lines = cliffs(heights, 4, 4, 2);
+    expect(lines).toHaveLength(8 * 4);
+    expect(cliffs(heights, 4, 4, 4)).toEqual([]);
+    expect(cliffs(new Float32Array(16).fill(1).fill(0, 0, 8), 4, 4, 1)).toEqual([0, 2, 4, 2]);
+  });
+
+  const hills = (rnd: () => number) => {
+    let s = scene({ walls: Array.from({ length: 8 }, (_, i) => wall(`${i}`, Math.round(rnd() * 20), Math.round(rnd() * 20), rnd() * 20, rnd() * 20)) });
+    for (let i = 0; i < 12; i++) {
+      const x = Math.floor(rnd() * 18), y = Math.floor(rnd() * 18), w = 1 + Math.floor(rnd() * 5), h = 1 + Math.floor(rnd() * 5);
+      s = { ...s, ground: paintGround(s, Array.from({ length: h }, (_, k) => [x, y + k, w] as const), Math.floor(rnd() * 15) / 2 - 1) };
+    }
+    return s;
+  };
+  /** Slow reference: samples the line. Null when it is close to the edge of a cell that matters. */
+  function march(s: SceneState, ax: number, ay: number, bx: number, by: number, blocks: (ground: number, at: number) => boolean): boolean | null {
+    const steps = 1500, near = 0.02;
+    let clear = true;
+    for (let i = 0; i <= steps; i++) {
+      const at = i / steps, x = ax + (bx - ax) * at, y = ay + (by - ay) * at;
+      const around = [[0, 0], [near, near], [-near, near], [near, -near], [-near, -near]].map(([dx, dy]) => blocks(groundUnder(s, x + dx!, y + dy!, 0), at));
+      if (around[0]) clear = false;
+      // Entering a cell that blocks is no doubt; only brushing past or ending there is.
+      else if (around.some((b) => b) && (i === steps || i === 0)) return null;
+    }
+    return clear;
+  }
+
+  it('matches ray marching over random hills', () => {
+    const rnd = random(51);
+    let blocked = 0, over = 0, wrong = 0, checked = 0;
+    for (let round = 0; round < 40; round++) {
+      const s = hills(rnd);
+      const v = look({ ...s, tokens: byId([token('v', Math.floor(rnd() * 20) + 0.5, Math.floor(rnd() * 20) + 0.5, { elevation: Math.floor(rnd() * 3) / 2 })]) });
+      const { polygon: p, eye } = v.viewers[0]!;
+      for (let i = 0; i < 60; i++) {
+        const x = rnd() * 20, y = rnd() * 20, top = rnd() * 8;
+        const free = reference(s.walls.values(), p.x, p.y, x, y), flat = march(s, p.x, p.y, x, y, (g) => g >= eye);
+        if (free === null || flat === null) continue;
+        checked++;
+        if (free && !flat) blocked++;
+        if (polygonContains(p, x, y) !== (free && flat)) wrong++;
+        if (top <= groundUnder(s, x, y)) continue;
+        const risen = march(s, p.x, p.y, x, y, (g, at) => g >= eye && g >= eye + (top - eye) * at);
+        if (risen === null) continue;
+        const want = free && !flat && top > eye && risen;
+        if (want) over++;
+        if (v.sightlines.seesOver(p.x, p.y, eye, x, y, top) !== want) wrong++;
+      }
+    }
+    expect(checked).toBeGreaterThan(1800);
+    expect(blocked).toBeGreaterThan(100);
+    expect(over).toBeGreaterThan(20);
+    // Lines that brush past a corner can go either way.
+    expect(wrong).toBeLessThanOrEqual(3);
+  });
+
+  it('gives the same result incrementally as from scratch', () => {
+    const rnd = random(61);
+    let s = { ...hills(rnd), tokens: byId([token('a', 5.5, 5.5), token('b', 12.5, 12.5, { elevation: 1 })]), lights: byId([light('l', 8, 8), light('c', 0, 0, { carrier: 'a' })]) } as SceneState;
+    s = applyEvent(s, { type: 'items.added', kind: 'walls', items: [wall('d', 9, 0, 9, 20, { kind: 'door' })] });
+    const engine = new VisionEngine();
+    engine.update(s, 'dnd5e');
+    for (let i = 0; i < 60; i++) {
+      const id = rnd() < 0.5 ? 'a' : 'b', x = Math.floor(rnd() * 20) + 0.5, y = Math.floor(rnd() * 20) + 0.5;
+      if (i % 5 === 0) s = applyEvent(s, { type: 'ground.painted', height: Math.floor(rnd() * 5), runs: [[Math.floor(x), Math.floor(y), 3]] });
+      else if (i % 5 === 1) s = applyEvent(s, { type: 'door.toggled', id: 'd', open: !s.walls.get('d')!.open });
+      else if (i % 5 === 2) s = applyEvent(s, { type: 'item.changed', kind: 'tokens', id, change: { elevation: Math.floor(rnd() * 4) } });
+      else if (i % 5 === 3) s = applyEvent(s, { type: 'items.added', kind: 'walls', items: [wall(`n${i}`, x, y, y, x + 1)] });
+      else s = applyEvent(s, { type: 'token.moved', id, path: [[1, 1], [x, y]] });
+      const got = engine.update(s, 'dnd5e'), want = look(s);
+      // The precision of angles depends on the number of segments, which may have changed since.
+      const rounded = (items: readonly { polygon: { points: Float64Array } }[]) => items.map(({ polygon, ...rest }) => ({ ...rest, points: [...polygon.points].map((n) => n.toFixed(6)) }));
+      expect(rounded(got.viewers)).toEqual(rounded(want.viewers));
+      expect(rounded(got.lights)).toEqual(rounded(want.lights));
+    }
+  });
+
+  it('keeps polygons while a change of height makes no difference', () => {
+    let polygons = 0;
+    const engine = new VisionEngine(() => polygons++);
+    const s = scene({ tokens: [token('v', 5.5, 5.5)], ground: band(10, 15, 3) });
+    engine.update(s, 'dnd5e');
+    const up = applyEvent(s, { type: 'item.changed', kind: 'tokens', id: 'v', change: { elevation: 1 } });
+    engine.update(up, 'dnd5e');
+    expect(polygons).toBe(1);
+    engine.update(applyEvent(up, { type: 'item.changed', kind: 'tokens', id: 'v', change: { elevation: 3 } }), 'dnd5e');
+    expect(polygons).toBe(2);
+  });
+
+  it('explores from the height of the ground along a path', () => {
+    // Over a hill and down on the other side, where a ridge hides the rest of the map.
+    const s = scene({ tokens: [token('v', 2.5, 5.5)], ground: Array.from({ length: 20 }, (_, y) => [[6, y, 2, 3], [14, y, 1, 2]] as const).flat() });
+    const path = [[2.5, 5.5], [10.5, 5.5]] as const;
+    const v = look(applyEvent(s, { type: 'token.moved', id: 'v', path }));
+    const e = new Exploration(20, 20);
+    e.add(v);
+    expect([e.isExplored(12, 5.5), e.isExplored(17, 5.5)]).toEqual([true, false]);
+    e.queuePath(v, 'v', path);
+    while (e.pending) e.process(100);
+    expect(e.isExplored(17, 5.5)).toBe(true);
   });
 });
 

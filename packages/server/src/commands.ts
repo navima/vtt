@@ -1,6 +1,6 @@
 import {
   DEFAULT_GRID, DEMO_SCENE, ITEM_KINDS, NO_INITIATIVE, advance, applyCampaignEvent, applyEvent, arrivalPlaces, canMoveToken, copyScene, createTestScene,
-  MAX_TERRAIN_RUNS, mapCells, mapImageOf, newId, pathBlocked, removeEntries, reorderTie, saveEntry,
+  MAX_GROUND_RUNS, MAX_TERRAIN_RUNS, mapCells, mapImageOf, newId, pathBlocked, removeEntries, reorderTie, saveEntry,
   type CampaignEvent, type CampaignState, type Command, type CommandResult, type Grid, type Initiative, type ItemKind, type MapImage, type SceneEdit,
   type SceneEvent, type SceneInfo, type SceneState, type Seat,
 } from '@vtt/shared';
@@ -75,7 +75,7 @@ const sceneInfo = (s: SceneState): SceneInfo => ({ id: s.id, name: s.name, map: 
 function emptyScene(name: string): SceneState {
   return {
     id: newId(), name, cols: BLANK_CELLS, rows: BLANK_CELLS, map: null, grid: DEFAULT_GRID, arrival: [BLANK_CELLS / 2, BLANK_CELLS / 2],
-    ambient: 2, ruleSet: null, terrain: [], walls: new Map(), tokens: new Map(), objects: new Map(), lights: new Map(), notes: new Map(), drawings: new Map(),
+    ambient: 2, ruleSet: null, terrain: [], ground: [], walls: new Map(), tokens: new Map(), objects: new Map(), lights: new Map(), notes: new Map(), drawings: new Map(),
   };
 }
 
@@ -291,6 +291,7 @@ function editScene(draft: Draft, id: string, event: SceneEdit) {
   }
   draft.inScene(id, event);
   if (event.type === 'terrain.painted' && draft.scene(id).terrain.length > MAX_TERRAIN_RUNS) throw new Rejection('The terrain on this map is too fragmented');
+  if (event.type === 'ground.painted' && draft.scene(id).ground.length > MAX_GROUND_RUNS) throw new Rejection('The elevation on this map is too fragmented');
   if (event.type === 'items.removed' && event.kind === 'tokens') forgetTokens(draft, event.ids);
   if (event.type === 'scene.changed') draft.relist(id);
 }

@@ -40,22 +40,22 @@ export function canMoveToken(role: Role, seat: string, campaign: CampaignState, 
 const side = (ax: number, ay: number, bx: number, by: number, px: number, py: number) =>
   Math.sign((bx - ax) * (py - ay) - (by - ay) * (px - ax));
 
+/** Whether a straight line touches or crosses a wall. Starting exactly on it does not count, which would trap a token there. */
+export function crosses(w: Wall, ax: number, ay: number, bx: number, by: number): boolean {
+  if (Math.max(ax, bx) < Math.min(w.x1, w.x2) || Math.min(ax, bx) > Math.max(w.x1, w.x2)) return false;
+  if (Math.max(ay, by) < Math.min(w.y1, w.y2) || Math.min(ay, by) > Math.max(w.y1, w.y2)) return false;
+  const a = side(w.x1, w.y1, w.x2, w.y2, ax, ay);
+  const b = side(w.x1, w.y1, w.x2, w.y2, bx, by);
+  const c = side(ax, ay, bx, by, w.x1, w.y1);
+  const d = side(ax, ay, bx, by, w.x2, w.y2);
+  return a !== 0 && a !== b && c !== d;
+}
+
 /** Whether a path touches or crosses anything that blocks movement. */
 export function pathBlocked(scene: SceneState, path: readonly Point[]): boolean {
   for (const w of scene.walls.values()) {
     if (!blocksMovement(w)) continue;
-    for (let i = 1; i < path.length; i++) {
-      const [ax, ay] = path[i - 1]!;
-      const [bx, by] = path[i]!;
-      if (Math.max(ax, bx) < Math.min(w.x1, w.x2) || Math.min(ax, bx) > Math.max(w.x1, w.x2)) continue;
-      if (Math.max(ay, by) < Math.min(w.y1, w.y2) || Math.min(ay, by) > Math.max(w.y1, w.y2)) continue;
-      const a = side(w.x1, w.y1, w.x2, w.y2, ax, ay);
-      const b = side(w.x1, w.y1, w.x2, w.y2, bx, by);
-      const c = side(ax, ay, bx, by, w.x1, w.y1);
-      const d = side(ax, ay, bx, by, w.x2, w.y2);
-      // Starting exactly on a wall must not trap a token, so a === 0 does not block.
-      if (a !== 0 && a !== b && c !== d) return true;
-    }
+    for (let i = 1; i < path.length; i++) if (crosses(w, ...path[i - 1]!, ...path[i]!)) return true;
   }
   return false;
 }

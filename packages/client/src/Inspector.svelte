@@ -70,6 +70,10 @@
   const cellsHint = $derived(`In cells of ${scene.grid.distance} ${scene.grid.unit}`);
 </script>
 
+{#snippet heightField(item: Token | Light, title: string, use: (elevation: number) => void)}
+  <label class="field" {title}>Height above the ground<input type="number" min="0" max="1000" step="any" value={item.elevation ?? 0} onchange={(e) => number(e, item.elevation ?? 0, use)} /></label>
+{/snippet}
+
 {#snippet lightFields(l: Light)}
   <label class="check"><input type="checkbox" checked={l.on} onchange={(e) => game.edit({ type: 'light.toggled', id: l.id, on: e.currentTarget.checked })} /> Switched on</label>
   <div class="pair" title={cellsHint}>
@@ -86,6 +90,7 @@
       <label class="field">Size in cells<input type="number" min="0.25" max="20" step="any" value={piece.size} onchange={(e) => number(e, piece.size, (size) => changePiece({ size }))} /></label>
       <label class="field">Rotation (Q, E)<input type="number" min="-360" max="360" step="any" value={piece.rotation} onchange={(e) => number(e, piece.rotation, (rotation) => changePiece({ rotation }))} /></label>
     </div>
+    {#if token}{@render heightField(token, `${cellsHint}. For creatures that fly or climb. They look, and carry lights, from this height plus their size.`, (elevation) => changeToken({ elevation }))}{/if}
     <button onclick={() => (picking = true)}>Picture…</button>
   {/if}
   {#if token}
@@ -130,6 +135,7 @@
   {/if}
   {#if loose}<h2>Light</h2>{/if}
   {#if light}{@render lightFields(light)}{/if}
+  {#if loose}{@render heightField(loose, `${cellsHint}. At 0, it shines from one cell above the ground.`, (elevation) => changeLight({ elevation }))}{/if}
   {#if wall}
     <h2>{{ wall: 'Wall', door: 'Door', window: 'Window' }[wall.kind]}</h2>
     <label class="field">Type

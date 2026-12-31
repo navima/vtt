@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { TERRAIN, newId, type Point, type TerrainLevel, type Wall } from '@vtt/shared';
+  import { GROUND_STEP, MAX_GROUND, TERRAIN, newId, type Point, type TerrainLevel, type Wall } from '@vtt/shared';
   import { onMount } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import Initiative from './Initiative.svelte';
@@ -37,7 +37,7 @@
     return {
       ready: game.ready, status: game.status, role: game.role, seatRole: game.seatRole, campaign: game.campaign, scene: game.scene,
       presence: game.presence, tool: view?.tool ?? 'select', measureShape: view?.measureShape ?? 'line', wallKind: view?.wallKind ?? 'wall', wallSnap: view?.wallSnap ?? true, fog: view?.dmFog ?? true, drawPermanent: view?.drawPermanent ?? false,
-      terrainLevel: view?.terrainLevel ?? 1, terrainArea: view?.terrainArea ?? false,
+      terrainLevel: view?.terrainLevel ?? 1, groundHeight: view?.groundHeight ?? 1, paintArea: view?.paintArea ?? false,
       extend: view?.extend ?? false, free: view?.free ?? false, directed: view?.directed ?? false, drawingWall: view?.drawingWall ?? false,
       selection: view ? [...view.selection] : [],
     };
@@ -156,7 +156,7 @@
       else view.cancel();
       return;
     }
-    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(s.role !== 'spectator' ? { x: 'erase' } : {}), ...(dm ? { p: 'ping', w: 'wall', g: 'terrain', t: 'token', o: 'object', l: 'light', a: 'note' } : {}) };
+    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(s.role !== 'spectator' ? { x: 'erase' } : {}), ...(dm ? { p: 'ping', w: 'wall', g: 'terrain', z: 'elevation', t: 'token', o: 'object', l: 'light', a: 'note' } : {}) };
     const tool = tools[k];
     if (tool && (tool !== 'draw' || s.role !== 'spectator')) return setTool(tool);
     if (k === 'f') return change((v) => v.fitScene());
@@ -174,6 +174,7 @@
     ['measure', 'R', 'Measure', 'Measure a distance, or the area of a circle, square or cone'],
     ['ping', 'P', 'Ping', 'Click a place, token, object or door to draw everyone\'s attention to it'], ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
     ['terrain', 'G', 'Terrain', 'Mark difficult terrain. Distances over it also show the movement it takes. Esc during a drag cancels it.'],
+    ['elevation', 'Z', 'Elevation', 'Raise or lower the ground. Ground as high as someone\'s eyes blocks their sight, and light in the same way. Point at a cell to see its height. Esc during a drag cancels it.'],
     ['erase', 'X', 'Erase', 'Erase walls, doors, windows and permanent drawings. Click one or drag across several. One drag erases either walls or drawings, whichever it touches first. Esc during a drag keeps them.'],
     ['token', 'T', 'Token', 'Place a token'], ['object', 'O', 'Object', 'Place an object. It starts hidden.'], ['light', 'L', 'Light', 'Place a light'],
     ['note', 'A', 'Note', 'Write a note on the map, such as the DC of a lock. Only the DM sees it.'],
@@ -200,6 +201,12 @@
 <svelte:head><title>{s.campaign ? `${s.campaign.name} – VTT` : 'VTT'}</title></svelte:head>
 
 {#snippet wallSnap()}<button aria-pressed={s.wallSnap} title="Snap to the grid and to the ends of other walls (Alt bypasses)" onclick={() => change((v) => (v.wallSnap = !v.wallSnap))}>Snap</button>{/snippet}
+
+{#snippet paintShape()}
+  <hr />
+  <button aria-pressed={!s.paintArea} title="Paint the cells you drag across" onclick={() => change((v) => (v.paintArea = false))}>Brush</button>
+  <button aria-pressed={s.paintArea} title="Fill the area from corner to corner" onclick={() => change((v) => (v.paintArea = true))}>Area</button>
+{/snippet}
 
 <main>
   <div class="map" bind:this={host}></div>
@@ -229,9 +236,19 @@
       {#if s.tool === 'terrain'}
         <hr />
         {#each LEVELS as [level, title]}<button aria-pressed={s.terrainLevel === level} {title} onclick={() => change((v) => (v.terrainLevel = level))}>{TERRAIN[level]}</button>{/each}
+        {@render paintShape()}
+      {/if}
+      {#if s.tool === 'elevation'}
         <hr />
-        <button aria-pressed={!s.terrainArea} title="Paint the cells you drag across" onclick={() => change((v) => (v.terrainArea = false))}>Brush</button>
-        <button aria-pressed={s.terrainArea} title="Fill the area from corner to corner" onclick={() => change((v) => (v.terrainArea = true))}>Area</button>
+        <label class="field height" title="In cells of {s.scene.grid.distance} {s.scene.grid.unit}. Negative numbers dig a pit, 0 makes the ground level.">Height in cells
+          <input type="number" min={-MAX_GROUND} max={MAX_GROUND} step={GROUND_STEP} value={s.groundHeight} onchange={(e) => {
+            const { valueAsNumber: height, validity } = e.currentTarget;
+            if (validity.valid && !Number.isNaN(height)) change((v) => (v.groundHeight = height));
+            else e.currentTarget.value = String(s.groundHeight);
+          }} />
+          <span class="muted">= {Math.round(s.groundHeight * s.scene.grid.distance * 100) / 100} {s.scene.grid.unit}</span>
+        </label>
+        {@render paintShape()}
       {/if}
       <hr />
       <button title="Show the whole map (F)" onclick={() => change((v) => v.fitScene())}>Fit<kbd>F</kbd></button>
@@ -318,6 +335,7 @@
   .map :global(canvas) { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .tools { position: absolute; top: 12px; left: 12px; gap: 4px; padding: 6px; }
   .tools button { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .height { width: min-content; min-width: 100%; }
   kbd { font: inherit; color: var(--muted); }
   .bar { position: absolute; top: 12px; left: 50%; translate: -50% 0; display: flex; align-items: center; padding: 6px; }
   .bar .locked { background: #6b2f2f; border-color: #c96a6a; }
@@ -344,6 +362,7 @@
     /* Tools move to the bottom, in reach of the thumbs. */
     .tools { top: auto; bottom: 8px; left: 8px; max-width: calc(100% - 16px); display: flex; overflow-x: auto; }
     .tools button { flex: none; }
+    .height { flex: none; width: 110px; min-width: 0; }
     .tools hr { flex: none; width: 0; height: 24px; align-self: center; border: 0; border-left: 1px solid var(--line); margin: 0 2px; }
     .touch { bottom: 72px; left: 8px; }
     .bar { top: 8px; left: 8px; translate: none; flex-wrap: wrap; max-width: calc(100% - 130px); }

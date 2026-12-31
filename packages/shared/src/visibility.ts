@@ -9,7 +9,8 @@ export interface SegmentSet {
   readonly count: number;
   /** x1, y1, x2, y2 per segment */
   readonly coords: Float64Array;
-  readonly wallIds: readonly string[];
+  /** Null for what always blocks, such as higher ground. */
+  readonly wallIds: readonly (string | null)[];
   readonly blocks: Uint8Array;
 }
 
@@ -65,9 +66,51 @@ export function buildSegments(walls: ReadonlyMap<string, Wall>): SegmentSet {
   return { count: wallIds.length, coords: Float64Array.from(coords), wallIds, blocks: Uint8Array.from(blocks) };
 }
 
+/** Adds segments that always block, as x1, y1, x2, y2 each. They must meet each other only at their ends. */
+export function addFixed(set: SegmentSet, fixed: readonly number[]): SegmentSet {
+  const from = [set.coords, fixed] as const, counts = [set.count, fixed.length / 4] as const;
+  const cuts: Map<number, number[]>[] = [new Map(), new Map()];
+  const cut = (part: number, i: number, t: number) => {
+    const known = cuts[part]!.get(i);
+    if (known) known.push(t);
+    else cuts[part]!.set(i, [t]);
+  };
+  const { coords } = set;
+  for (let i = 0, o = 0; i < set.count; i++, o += 4) {
+    const x1 = coords[o]!, y1 = coords[o + 1]!, x2 = coords[o + 2]!, y2 = coords[o + 3]!;
+    const minX = Math.min(x1, x2), maxX = Math.max(x1, x2), minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
+    for (let j = 0, p = 0; p < fixed.length; j++, p += 4) {
+      const u1 = fixed[p]!, v1 = fixed[p + 1]!, u2 = fixed[p + 2]!, v2 = fixed[p + 3]!;
+      if (maxX < Math.min(u1, u2) || minX > Math.max(u1, u2) || maxY < Math.min(v1, v2) || minY > Math.max(v1, v2)) continue;
+      const den = (x2 - x1) * (v2 - v1) - (y2 - y1) * (u2 - u1);
+      if (den === 0) continue;
+      const t = ((u1 - x1) * (v2 - v1) - (v1 - y1) * (u2 - u1)) / den;
+      const u = ((u1 - x1) * (y2 - y1) - (v1 - y1) * (x2 - x1)) / den;
+      if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+      cut(0, i, t);
+      cut(1, j, u);
+    }
+  }
+  const out: number[] = [], wallIds: (string | null)[] = [], blocks: number[] = [];
+  for (const part of [0, 1] as const) {
+    for (let i = 0; i < counts[part]; i++) {
+      const [x1, y1, x2, y2] = [0, 1, 2, 3].map((k) => from[part][i * 4 + k]!) as [number, number, number, number];
+      const ts = [0, ...(cuts[part]!.get(i) ?? []).sort((p, q) => p - q), 1];
+      for (let k = 1; k < ts.length; k++) {
+        const a = ts[k - 1]!, b = ts[k]!;
+        if (b - a < 1e-9) continue;
+        out.push(a === 0 ? x1 : x1 + (x2 - x1) * a, a === 0 ? y1 : y1 + (y2 - y1) * a, b === 1 ? x2 : x1 + (x2 - x1) * b, b === 1 ? y2 : y1 + (y2 - y1) * b);
+        wallIds.push(part ? null : set.wallIds[i]!);
+        blocks.push(part ? 1 : set.blocks[i]!);
+      }
+    }
+  }
+  return { count: wallIds.length, coords: Float64Array.from(out), wallIds, blocks: Uint8Array.from(blocks) };
+}
+
 /** Same geometry with doors re-read. The input is untouched, because queued work may still use it. */
 export function updateBlocking(set: SegmentSet, walls: ReadonlyMap<string, Wall>): SegmentSet {
-  return { ...set, blocks: Uint8Array.from(set.wallIds, (id) => (blocksSight(walls.get(id)!) ? 1 : 0)) };
+  return { ...set, blocks: Uint8Array.from(set.wallIds, (id) => (id === null || blocksSight(walls.get(id)!) ? 1 : 0)) };
 }
 
 /**

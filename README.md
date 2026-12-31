@@ -80,7 +80,8 @@ In the DM's "Scenes" panel, under "Campaign", **Export** saves the campaign as a
 5. Place **lights** (L) and **objects** (O). Objects start hidden; press H to reveal them.
 6. Write **notes** (A) on the map, such as the DC of a lock or trap. Players never see them. Drag a note to move it, click it to change the text.
 7. Mark difficult **terrain** (G) with the brush, or as an area from corner to corner. Players see it where they have explored.
-8. Press **Activate** to take everyone there. Party tokens can come along to the arrival point.
+8. Set the **elevation** (Z) of hills, balconies and pits, in cells. Creatures cannot see onto ground as high as their eyes or higher, or past it, and light does not reach it either. For creatures that fly, set "Height above the ground" after selecting the token.
+9. Press **Activate** to take everyone there. Party tokens can come along to the arrival point.
 
 Players do not see what you do on a scene that is not active. "Player view" shows you what they see.
 
@@ -123,6 +124,7 @@ For the DM:
 | P | Ping: click a place, token, object or door to draw everyone's attention to it. Also in the right-click menu. Those who have it off the screen see an arrow pointing to it |
 | W, T, O, L, A | Wall, token, object, light, note |
 | G | Terrain: difficult costs one cell more to enter, greater difficult two. "Normal" removes it |
+| Z | Elevation: give the ground a height, with the brush or as an area. Colours show what is high (orange) and low (blue); point at a cell to see its height |
 | X | The eraser also removes walls, doors and windows. One drag erases either walls or drawings, whichever it touches first |
 | H, Delete | Hide or reveal, delete the selection |
 | M | Player movement on or off |

@@ -376,6 +376,38 @@ try {
   await drag(dm, [7.5, 6.5], [9.5, 7.5]);
   await until('terrain can be cleared', player, () => !game.scene.terrain.length && !view.terrain.visible);
 
+  // Elevation
+  await dm.keyboard.press('Escape');
+  await dm.keyboard.press('z');
+  await dm.getByLabel(/^Height in cells/).fill('2');
+  await dm.getByLabel(/^Height in cells/).press('Enter');
+  await button(dm, 'Area').click();
+  const hero = await dm.evaluate(() => { const t = [...game.scene.tokens.values()].find((t) => t.viewer); return { id: t.id, x: t.x, y: t.y }; });
+  const ambient = await dm.evaluate(() => game.scene.ambient);
+  await dm.evaluate(() => game.edit({ type: 'scene.changed', change: { ambient: 2 } }));
+  // The far side of the hero's room becomes a ledge.
+  const side = hero.x < 7.5 ? 1 : -1, ledge = [hero.x + side * 2, hero.x + side * 3], up = hero.y < 7.5 ? 1 : -1;
+  await drag(dm, [ledge[0], hero.y - up], [ledge[1], hero.y + up]);
+  await until('players get elevation painted as an area', player, () => game.scene.ground.length === 3 && game.scene.ground.every((r) => r[2] === 2 && r[3] === 2) && view.ground.visible);
+  await dm.mouse.move(...(await at(dm, ledge[0], hero.y)));
+  await until('the DM sees the height of a cell', dm, (text) => document.querySelector('.tip')?.textContent === text, `${2 * feet}${unit}`);
+  check('and colours', await dm.evaluate(() => view.ground.shader.resources.ground.uniforms.uTint === 1));
+  await shot(dm, 'e2e-9-elevation-dm');
+  const reached = ([x, y]) => { const v = game.vision.viewers[0].polygon; let inside = false; for (let i = 0, j = v.count - 1; i < v.count; j = i++) { const [xi, yi, xj, yj] = [v.points[i * 2], v.points[i * 2 + 1], v.points[j * 2], v.points[j * 2 + 1]]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside; } return inside; };
+  check('nobody sees onto higher ground', !(await player.evaluate(reached, [ledge[0], hero.y])));
+  await shot(player, 'e2e-9-elevation-player');
+  await dm.keyboard.press('Escape');
+  await dm.keyboard.press('Escape');
+  await dm.evaluate((id) => view.select(id, false), hero.id);
+  await dm.getByLabel('Height above the ground').fill('2');
+  await dm.getByLabel('Height above the ground').press('Enter');
+  await until('a flying token sees it', player, reached, [ledge[0], hero.y]);
+  await until('and shows its height', player, (text) => [...view.heightTexts.values()].some((t) => t.visible && t.text === text), `↑ ${2 * feet}${unit}`);
+  await shot(player, 'e2e-9-elevation-flying');
+  check('players have no elevation tool', (await button(player, /^Elevation/).count()) === 0);
+  await dm.evaluate(([id, ambient]) => game.edit({ type: 'item.changed', kind: 'tokens', id, change: { elevation: 0 } }, { type: 'scene.changed', change: { ambient } }, { type: 'ground.painted', height: 0, runs: game.scene.ground.map(([x, y, w]) => [x, y, w]) }), [hero.id, ambient]);
+  await until('the ground can be made level again', player, () => !game.scene.ground.length && !view.ground.visible && !view.heightTexts.size);
+
   // DM preview of the player view
   await dm.keyboard.press('Escape');
   await button(dm, 'Player view').click();

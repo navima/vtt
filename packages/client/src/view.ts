@@ -1,15 +1,15 @@
 import {
-  MAX_CELLS, MAX_CORNERS, newId, segmentDistance, simplifyStroke, strokeDistance, pathBlocked, pathDistance, rulerLength, rulerRoute, templateCells, templateEnd, templateOutline, terrainCost, terrainGrid, type Drawing, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Template, type TerrainLevel, type Token, type Wall,
+  MAX_CELLS, MAX_CORNERS, newId, segmentDistance, simplifyStroke, strokeDistance, pathBlocked, pathDistance, rulerLength, rulerRoute, groundGrid, templateCells, templateEnd, templateOutline, terrainCost, terrainGrid, type Drawing, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Template, type TerrainLevel, type Token, type Wall,
 } from '@vtt/shared';
 import { BufferImageSource, ColorMatrixFilter, Container, Graphics, Sprite, Text, type Texture, type WebGLRenderer } from 'pixi.js';
 import { Pictures } from './art';
 import { FogRenderer } from './fog';
 import type { Game, GameChange } from './game';
 import { GpuTimer, type Perf } from './perf';
-import { gridShader, positionMesh, quad, setPositions, terrainShader } from './shaders';
+import { gridShader, groundByte, groundShader, positionMesh, quad, setPositions, terrainShader } from './shaders';
 import { TileLayer, type Viewport } from './tiles';
 
-export type Tool = 'select' | 'draw' | 'measure' | 'ping' | 'wall' | 'terrain' | 'erase' | 'token' | 'object' | 'light' | 'note' | 'arrival';
+export type Tool = 'select' | 'draw' | 'measure' | 'ping' | 'wall' | 'terrain' | 'elevation' | 'erase' | 'token' | 'object' | 'light' | 'note' | 'arrival';
 /** Tools that put one thing on the map per click. */
 export type Placeable = Extract<Tool, 'token' | 'object' | 'light' | 'note' | 'arrival'>;
 
@@ -59,9 +59,12 @@ type Drag =
    */
   | { kind: 'erase'; at: Point; reach: number; of: 'walls' | 'drawings' | null; ids: Set<string> }
   /** Cells painted so far, as y * MAX_CELLS + x. Null when the drag spans an area from one corner to the other. */
-  | { kind: 'terrain'; level: TerrainLevel; from: Point; to: Point; cells: Set<number> | null }
+  | { kind: 'paint'; paint: Paint; from: Point; to: Point; cells: Set<number> | null }
   | { kind: 'measure'; ruler: Ruler }
   | { kind: 'box'; from: Point; to: Point };
+
+/** What painting gives to cells. */
+type Paint = { type: 'terrain.painted'; level: TerrainLevel } | { type: 'ground.painted'; height: number };
 
 /** A length to show on the map. */
 interface Distance {
@@ -134,11 +137,16 @@ const PARTY_CELLS = 18;
 const DIRECTED_EASE_MS = 250;
 /** While painting terrain: for normal, difficult and greater difficult. Like those in the shader. */
 const TERRAIN_COLOURS = [0xffffff, 0xf2b840, 0xf25933] as const;
+/** While painting elevation: below, at and above height 0. */
+const GROUND_COLOURS = { '-1': 0x3380ff, 0: 0xffffff, 1: 0xff9e33 } as const;
 const HIDDEN_TINT = 0xd9a6ff;
 /** Height of the DM's notes: in cells, and at least this many CSS pixels, so that they can be read from further away. */
 const NOTE_CELLS = 0.35;
 const NOTE_PIXELS = 12;
 const NOTE_FONT = 40;
+/** The same for the height of flying tokens. */
+const HEIGHT_CELLS = 0.28;
+const HEIGHT_PIXELS = 11;
 
 export class MapView {
   tool: Tool = 'select';
@@ -156,8 +164,10 @@ export class MapView {
   wallSnap = true;
   /** What the terrain tool paints. */
   terrainLevel: TerrainLevel = 1;
-  /** Whether it fills the area between two corners, instead of the cells the pointer touches. */
-  terrainArea = false;
+  /** What the elevation tool paints, in cells. */
+  groundHeight = 1;
+  /** Whether both of them fill the area between two corners, instead of the cells the pointer touches. */
+  paintArea = false;
   /** DM only: draw lighting and fog as a translucent overlay. */
   dmFog = true;
   /** The camera keeps the tokens that players can see on the screen, until someone moves it by hand. */
@@ -185,12 +195,16 @@ export class MapView {
   private readonly grid = positionMesh(gridShader());
   private terrainTexture = new BufferImageSource({ resource: new Uint8Array(4), width: 1, height: 1 });
   private readonly terrain = positionMesh(terrainShader(this.terrainTexture));
+  private groundTexture = new BufferImageSource({ resource: new Uint8Array(4), width: 1, height: 1 });
+  private readonly ground = positionMesh(groundShader(this.groundTexture));
   private readonly objects = new Container();
   private readonly doors = new Graphics();
   private readonly screenRoot = new Container();
   private readonly world = new Container();
   private readonly greyTokens = new Container();
   private readonly tokens = new Container();
+  /** Heights of tokens above the ground. */
+  private readonly heights = new Container();
   private readonly dmLayer = new Container();
   private readonly dmWalls = new Graphics();
   private readonly dmLights = new Container();
@@ -202,6 +216,7 @@ export class MapView {
   private readonly strokeLayer = new Container();
   private readonly overlay = new Graphics();
   private readonly tokenSprites = new Map<string, Sprite>();
+  private readonly heightTexts = new Map<string, Text>();
   private readonly objectSprites = new Map<string, Sprite>();
   private readonly lightSprites = new Map<string, Sprite>();
   private readonly noteTexts = new Map<string, Text>();
@@ -249,6 +264,7 @@ export class MapView {
   private drawnRole: unknown = null;
   private drawnDrawings: unknown = null;
   private drawnTerrain: unknown = null;
+  private drawnGround: unknown = null;
   private drawnLines: readonly Wall[] = [];
   private lastFrame = 0;
   private frameNumber = 0;
@@ -258,12 +274,12 @@ export class MapView {
     this.gpu = new GpuTimer(renderer.gl as WebGL2RenderingContext, perf);
     this.tiles = new TileLayer(() => this.invalidate());
     this.art = new Pictures(() => { this.stateDirty = this.mapDirty = true; this.invalidate(); });
-    this.mapWorld.addChild(this.tiles.container, this.terrain, this.grid, this.objects, this.doors);
+    this.mapWorld.addChild(this.tiles.container, this.ground, this.terrain, this.grid, this.objects, this.doors);
     const desaturate = new ColorMatrixFilter();
     desaturate.desaturate();
     this.greyTokens.filters = [desaturate];
     this.dmLayer.addChild(this.dmWalls, this.dmLights, this.dmNotes);
-    this.world.addChild(this.arrival, this.drawingLayer, this.greyTokens, this.tokens, this.dmLayer, this.strokeLayer, this.overlay, this.labels);
+    this.world.addChild(this.arrival, this.drawingLayer, this.greyTokens, this.tokens, this.dmLayer, this.strokeLayer, this.overlay, this.heights, this.labels);
     this.screenRoot.addChild(this.fog.composite, this.world);
 
     this.openScene = game.scene.id;
@@ -699,6 +715,12 @@ export class MapView {
     this.positionTokens(view);
     const noteScale = Math.max(NOTE_CELLS, (NOTE_PIXELS * devicePixelRatio) / view.scale) / NOTE_FONT;
     for (const n of this.noteTexts.values()) n.scale.set(noteScale);
+    // With the tool, colours tell which ground is high and which is low.
+    const tint = Number(game.role === 'dm' && this.tool === 'elevation'), ground = this.ground.shader!.resources.ground.uniforms;
+    if (ground.uTint !== tint) {
+      ground.uTint = tint;
+      this.mapDirty = true;
+    }
     animating = this.drawEffects(performance.now()) || animating;
 
     const tilesChanged = this.tiles.update(view);
@@ -764,6 +786,11 @@ export class MapView {
       this.drawnTerrain = cells;
       this.drawTerrain(cells);
     }
+    const heights = groundGrid(scene);
+    if (this.drawnGround !== heights) {
+      this.drawnGround = heights;
+      this.drawGround(heights);
+    }
     this.fog.setVision(game.vision);
 
     this.syncSprites(this.objectSprites, scene.objects.values(), (o, s) => {
@@ -784,6 +811,9 @@ export class MapView {
       const layer = !dm && seen.grey ? this.greyTokens : this.tokens;
       if (s.parent !== layer) layer.addChild(s);
     }, this.tokens);
+    this.syncSprites(this.heightTexts, [...scene.tokens.values()].filter((t) => t.elevation), (t, s) => {
+      s.text = `↑ ${this.length(t.elevation!)}`;
+    }, this.heights, heightText);
     // New sprites are appended, but one that changed layers must not end up above the others.
     this.sortTokens();
     this.greyTokens.visible = this.greyTokens.children.length > 0;
@@ -853,12 +883,32 @@ export class MapView {
   }
 
   private positionTokens(view: Viewport) {
+    const heightScale = Math.max(HEIGHT_CELLS, (HEIGHT_PIXELS * devicePixelRatio) / view.scale) / NOTE_FONT;
     for (const t of this.game.scene.tokens.values()) {
       const s = this.tokenSprites.get(t.id)!;
       const at = this.drag?.kind === 'token' && this.drag.id === t.id ? this.drag : this.previews.get(t.id) ?? t;
       s.position.set(at.x, at.y);
       s.visible = at.x + t.size > view.x && at.y + t.size > view.y && at.x - t.size < view.x + view.width && at.y - t.size < view.y + view.height;
+      const height = this.heightTexts.get(t.id);
+      if (!height) continue;
+      height.visible = s.visible && s.renderable;
+      height.position.set(at.x, at.y + t.size * 0.6);
+      height.scale.set(heightScale);
     }
+  }
+
+  private drawGround(heights: Float32Array) {
+    const { cols, rows, ground } = this.game.scene;
+    this.mapDirty = true;
+    this.ground.visible = ground.length > 0;
+    if (!ground.length) return;
+    setPositions(this.ground, quad(cols, rows));
+    const old = this.groundTexture;
+    this.groundTexture = cellTexture(Uint8Array.from(heights, groundByte), cols, rows);
+    const { resources } = this.ground.shader!;
+    resources.uGround = this.groundTexture;
+    resources.ground.uniforms.uCells.set([cols, rows]);
+    old.destroy();
   }
 
   private drawTerrain(cells: Uint8Array) {
@@ -867,12 +917,8 @@ export class MapView {
     this.terrain.visible = terrain.length > 0;
     if (!terrain.length) return;
     setPositions(this.terrain, quad(cols, rows));
-    // WebGL expects each row to begin at a multiple of four bytes.
-    const width = Math.ceil(cols / 4) * 4;
-    const data = new Uint8Array(width * rows);
-    for (let y = 0; y < rows; y++) data.set(cells.subarray(y * cols, (y + 1) * cols), y * width);
     const old = this.terrainTexture;
-    this.terrainTexture = new BufferImageSource({ resource: data, width, height: rows, format: 'r8unorm', alphaMode: 'no-premultiply-alpha', scaleMode: 'nearest' });
+    this.terrainTexture = cellTexture(cells, cols, rows);
     this.terrain.shader!.resources.uTerrain = this.terrainTexture;
     old.destroy();
   }
@@ -965,10 +1011,10 @@ export class MapView {
       }
       overlay.stroke({ width: 0.26, color: 0xff3030, alpha: 0.8, cap: 'round', join: 'round' });
     }
-    if (drag?.kind === 'terrain') {
+    if (drag?.kind === 'paint') {
       const runs = this.paintedRuns(drag);
       for (const [x, y, width] of runs) overlay.rect(x, y, width, 1);
-      if (runs.length) overlay.fill({ color: TERRAIN_COLOURS[drag.level], alpha: 0.45 });
+      if (runs.length) overlay.fill({ color: paintColour(drag.paint), alpha: 0.45 });
     }
     this.drawDistances(distances);
     if (this.chain) {
@@ -1055,9 +1101,14 @@ export class MapView {
     if (corners.length) overlay.fill(color);
   }
 
+  /** In the unit of the scene. */
+  private length(cells: number): string {
+    const { distance, unit } = this.game.scene.grid;
+    return `${Math.round(cells * distance * 100) / 100} ${unit}`;
+  }
+
   private drawDistances(distances: readonly Distance[]) {
-    const { labels, game, drag } = this;
-    const { distance, unit } = game.scene.grid;
+    const { labels, drag } = this;
     while (labels.children.length < distances.length) {
       labels.addChild(new Text({ text: '', anchor: { x: 0.5, y: 1.4 }, style: { fontFamily: 'system-ui, sans-serif', fontSize: 30, fontWeight: '600', fill: 0xffffff, stroke: { color: 0x101014, width: 6 } } }));
     }
@@ -1065,9 +1116,8 @@ export class MapView {
       const shown = distances[i];
       label.visible = !!shown;
       if (!shown) return;
-      const length = (cells: number) => `${Math.round(cells * distance * 100) / 100} ${unit}`;
       // Both, because ranges and jumps do not care about the ground.
-      label.text = length(shown.cells) + (shown.terrain ? ` (${length(shown.cells + shown.terrain)} movement)` : '');
+      label.text = this.length(shown.cells) + (shown.terrain ? ` (${this.length(shown.cells + shown.terrain)} movement)` : '');
       label.scale.set((devicePixelRatio * 0.6) / this.camera.scale);
       // The own measurement comes last.
       const own = i === distances.length - 1 && (drag?.kind === 'measure' || drag?.kind === 'token');
@@ -1183,7 +1233,8 @@ export class MapView {
   }
 
   private hover(name: string | null, e: PointerEvent) {
-    if (name === this.hovered) return;
+    // The height of the ground follows the pointer, since it is the same over large areas.
+    if (name === this.hovered && (name === null || this.tool !== 'elevation')) return;
     this.hovered = name;
     this.onHover(name, e.clientX, e.clientY - (e.pointerType === 'touch' ? TOUCH_TIP_OFFSET : 0));
   }
@@ -1373,9 +1424,11 @@ export class MapView {
         this.eraseTo(this.drag, at);
         return;
       }
-      case 'terrain': {
+      case 'terrain':
+      case 'elevation': {
         if (!dm) break;
-        this.drag = { kind: 'terrain', level: this.terrainLevel, from: at, to: at, cells: this.terrainArea ? null : new Set() };
+        const paint: Paint = this.tool === 'terrain' ? { type: 'terrain.painted', level: this.terrainLevel } : { type: 'ground.painted', height: this.groundHeight };
+        this.drag = { kind: 'paint', paint, from: at, to: at, cells: this.paintArea ? null : new Set() };
         this.paintTo(this.drag, at);
         return;
       }
@@ -1444,7 +1497,7 @@ export class MapView {
         return;
       case 'erase':
         return this.eraseTo(d, at);
-      case 'terrain':
+      case 'paint':
         return this.paintTo(d, at);
       case 'measure': {
         const [from, [x, y], shape] = d.ruler;
@@ -1520,9 +1573,9 @@ export class MapView {
         else if (ids.length) this.game.edit({ type: 'items.removed', kind: 'walls', ids });
         return;
       }
-      case 'terrain': {
+      case 'paint': {
         const runs = this.paintedRuns(d);
-        if (runs.length) this.game.edit({ type: 'terrain.painted', level: d.level, runs });
+        if (runs.length) this.game.edit({ ...d.paint, runs });
         return;
       }
       case 'measure':
@@ -1634,7 +1687,7 @@ export class MapView {
   }
 
   /** Adds the cells between the last place of the brush and this one. */
-  private paintTo(d: Extract<Drag, { kind: 'terrain' }>, [x, y]: Point) {
+  private paintTo(d: Extract<Drag, { kind: 'paint' }>, [x, y]: Point) {
     const { cols, rows } = this.game.scene;
     const [x0, y0] = d.to;
     d.to = [x, y];
@@ -1647,7 +1700,7 @@ export class MapView {
   }
 
   /** The cells on the map that this drag covers, row by row. */
-  private paintedRuns({ from, to, cells }: Extract<Drag, { kind: 'terrain' }>): [x: number, y: number, width: number][] {
+  private paintedRuns({ from, to, cells }: Extract<Drag, { kind: 'paint' }>): [x: number, y: number, width: number][] {
     const { cols, rows } = this.game.scene;
     const runs: [number, number, number][] = [];
     if (!cells) {
@@ -1761,6 +1814,10 @@ export class MapView {
 
   /** Name for the tooltip. Players learn nothing about what they cannot see. */
   private nameAt(at: Point): string | null {
+    const { scene, role } = this.game;
+    if (role === 'dm' && this.tool === 'elevation') {
+      return at[0] >= 0 && at[1] >= 0 && at[0] < scene.cols && at[1] < scene.rows ? this.length(groundGrid(scene)[Math.floor(at[1]) * scene.cols + Math.floor(at[0])]!) : null;
+    }
     const token = this.tokenAt(at);
     if (token) return token.name || null;
     const object = this.objectAt(at);
@@ -1817,6 +1874,27 @@ function trace(g: Graphics, points: readonly number[]): Graphics {
   g.moveTo(points[0]!, points[1]!);
   for (let i = 2; i < points.length; i += 2) g.lineTo(points[i]!, points[i + 1]!);
   return g;
+}
+
+/** One texel per cell. */
+function cellTexture(cells: Uint8Array, cols: number, rows: number): BufferImageSource {
+  // WebGL expects each row to begin at a multiple of four bytes.
+  const width = Math.ceil(cols / 4) * 4;
+  const data = new Uint8Array(width * rows);
+  for (let y = 0; y < rows; y++) data.set(cells.subarray(y * cols, (y + 1) * cols), y * width);
+  return new BufferImageSource({ resource: data, width, height: rows, format: 'r8unorm', alphaMode: 'no-premultiply-alpha', scaleMode: 'nearest' });
+}
+
+function paintColour(paint: Paint): number {
+  return paint.type === 'terrain.painted' ? TERRAIN_COLOURS[paint.level] : GROUND_COLOURS[Math.sign(paint.height) as -1 | 0 | 1];
+}
+
+/** Hangs below its token, clear of the ring that marks a selection or turn. */
+function heightText(): Text {
+  return new Text({
+    text: '', anchor: { x: 0.5, y: 0 },
+    style: { fontFamily: 'system-ui, sans-serif', fontSize: NOTE_FONT, fontWeight: '700', fill: 0xbfe6ff, stroke: { color: 0x101014, width: 8, join: 'round' } },
+  });
 }
 
 function noteText(): Text {

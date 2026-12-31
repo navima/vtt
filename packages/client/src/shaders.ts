@@ -1,4 +1,4 @@
-import { RULES, type SenseTable } from '@vtt/shared';
+import { GROUND_STEP, RULES, type SenseTable } from '@vtt/shared';
 import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, type TextureSource } from 'pixi.js';
 
 const vertex = `#version 300 es
@@ -114,6 +114,35 @@ void main() {
   finalColor = vec4((level == 2 ? vec3(0.95, 0.35, 0.2) : vec3(0.95, 0.72, 0.25)) * alpha, alpha);
 }`);
 
+/** One texel per cell holds its height, see groundByte(). Higher ground gets a bright rim and throws a shadow on what lies below. */
+const groundProgram = program('ground', `
+uniform sampler2D uGround;
+uniform vec2 uCells;
+uniform float uTint;
+float heightAt(ivec2 c) {
+  // The map does not end in a cliff.
+  c = clamp(c, ivec2(0), ivec2(uCells) - 1);
+  return floor(texelFetch(uGround, c, 0).r * 255.0 + 0.5) - 128.0;
+}
+void main() {
+  vec2 px = fwidth(vPos);
+  ivec2 cell = ivec2(floor(vPos));
+  vec2 f = fract(vPos), rim = max(px * 1.5, 0.05);
+  float here = heightAt(cell), shadow = 0.0, edge = 0.0;
+  for (int i = 0; i < 4; i++) {
+    ivec2 to = i == 0 ? ivec2(-1, 0) : i == 1 ? ivec2(1, 0) : i == 2 ? ivec2(0, -1) : ivec2(0, 1);
+    float d = i == 0 ? f.x : i == 1 ? 1.0 - f.x : i == 2 ? f.y : 1.0 - f.y;
+    float step = heightAt(cell + to) - here;
+    // Taller cliffs throw longer shadows.
+    if (step > 0.0) shadow = max(shadow, 1.0 - smoothstep(0.0, min(0.2 + step * 0.05, 0.6), d));
+    if (step < 0.0 && d < (i < 2 ? rim.x : rim.y)) edge = 1.0;
+  }
+  float tint = here == 0.0 ? 0.0 : uTint * (0.2 + 0.4 * min(abs(here) / 12.0, 1.0));
+  vec4 colour = vec4((here > 0.0 ? vec3(1.0, 0.62, 0.2) : vec3(0.2, 0.5, 1.0)) * tint, tint);
+  colour = mix(colour, vec4(0.0, 0.0, 0.0, 1.0), shadow * 0.6);
+  finalColor = mix(colour, vec4(1.0, 0.95, 0.8, 1.0), edge * 0.7);
+}`);
+
 const vec2 = () => ({ value: new Float32Array(2), type: 'vec2<f32>' as const });
 const vec3 = () => ({ value: new Float32Array(3), type: 'vec3<f32>' as const });
 const f32 = (value: number) => ({ value, type: 'f32' as const });
@@ -155,6 +184,12 @@ export const compositeShader = (scene: TextureSource, vision: TextureSource, exp
 export const gridShader = () => new Shader({ glProgram: gridProgram, resources: { grid: { uStrength: f32(0.35) } } });
 
 export const terrainShader = (terrain: TextureSource) => new Shader({ glProgram: terrainProgram, resources: { uTerrain: terrain } });
+
+export const groundShader = (ground: TextureSource) =>
+  new Shader({ glProgram: groundProgram, resources: { uGround: ground, ground: { uCells: vec2(), uTint: f32(0) } } });
+
+/** Height of the ground as stored in its texture. */
+export const groundByte = (height: number) => 128 + Math.round(height / GROUND_STEP);
 
 /** Levels 0, 1, 2 as mask values. */
 export const senseUniform = (t: SenseTable = RULES.dnd5e.normal) => new Float32Array(t.map((l) => l / 2));

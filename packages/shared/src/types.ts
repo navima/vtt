@@ -34,6 +34,8 @@ export interface Token {
   readonly darkvision: number | null;
   readonly lowLight: boolean;
   readonly hidden: boolean;
+  /** Height above the ground, for example of a flying creature. Missing means none. */
+  readonly elevation?: number;
 }
 
 export interface MapObject {
@@ -60,6 +62,8 @@ export interface Light {
   /** Outer radius of the low-light area, measured from the source. */
   readonly low: number;
   readonly on: boolean;
+  /** How much higher it hangs than one cell above the ground. Ignored while the light has a carrier. Missing means not at all. */
+  readonly elevation?: number;
 }
 
 /** Text on the map that only the DM sees, such as the DC of a lock. */
@@ -85,6 +89,8 @@ export interface Drawing {
 export type TerrainLevel = 0 | 1 | 2;
 /** Neighbouring cells of one row with the same level. Cells without a run are normal. */
 export type TerrainRun = readonly [x: number, y: number, width: number, level: TerrainLevel];
+/** The same for the height of the ground. Cells without a run have height 0. */
+export type GroundRun = readonly [x: number, y: number, width: number, height: number];
 
 export interface MapImage {
   /** Asset ID, or `demo` for a generated picture. */
@@ -123,6 +129,8 @@ export interface SceneState {
   readonly ruleSet: RuleSet | null;
   /** Row by row, without overlaps. */
   readonly terrain: readonly TerrainRun[];
+  /** Like terrain. */
+  readonly ground: readonly GroundRun[];
   readonly walls: ReadonlyMap<string, Wall>;
   readonly tokens: ReadonlyMap<string, Token>;
   readonly objects: ReadonlyMap<string, MapObject>;
@@ -156,6 +164,7 @@ export type SceneEdit =
   | { type: 'door.toggled'; id: string; open: boolean }
   | { type: 'light.toggled'; id: string; on: boolean }
   | { type: 'terrain.painted'; level: TerrainLevel; runs: readonly (readonly [x: number, y: number, width: number])[] }
+  | { type: 'ground.painted'; height: number; runs: readonly (readonly [x: number, y: number, width: number])[] }
   | { type: 'scene.changed'; change: Partial<SceneSettings> }
   | { type: 'exploration.reset'; value: 0 | 255 };
 

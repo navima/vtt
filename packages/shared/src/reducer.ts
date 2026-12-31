@@ -1,4 +1,5 @@
 import { removeEntries } from './initiative.ts';
+import { paintGround, resampleGround } from './elevation.ts';
 import { mapOrigin } from './layout.ts';
 import { paintTerrain, resampleTerrain } from './terrain.ts';
 import type { CampaignEvent, CampaignState, SceneEvent, SceneState } from './types.ts';
@@ -50,6 +51,8 @@ export function applyEvent(scene: SceneState, event: SceneEvent): SceneState {
       return { ...scene, lights: replace(scene.lights, event.id, (l) => ({ ...l, on: event.on })) };
     case 'terrain.painted':
       return { ...scene, terrain: paintTerrain(scene, event.runs, event.level) };
+    case 'ground.painted':
+      return { ...scene, ground: paintGround(scene, event.runs, event.height) };
     case 'scene.changed':
       return { ...scene, ...event.change };
     case 'scene.layout':
@@ -84,6 +87,7 @@ function applyLayout(scene: SceneState, { map, grid, cols, rows }: Extract<Scene
     lights: place(scene.lights),
     notes: place(scene.notes),
     terrain: resampleTerrain(scene, next, samePicture),
+    ground: resampleGround(scene, next, samePicture),
     drawings: new Map([...scene.drawings].map(([id, d]) => [id, { ...d, points: d.points.map((v, i) => (i % 2 ? y(v) : x(v))) }])),
   };
 }

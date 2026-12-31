@@ -116,7 +116,7 @@ export function createTestScene(o: TestSceneOptions): SceneState {
     lights.set(`l${i}`, { id: `l${i}`, x, y, carrier, bright: 4, low: 8, on: true });
   }
   return {
-    id: o.id, name: o.name, cols: s, rows: s, ambient: o.ambient, ruleSet: null, terrain: [], walls, tokens, objects, lights, notes: new Map(), drawings: new Map(),
+    id: o.id, name: o.name, cols: s, rows: s, ambient: o.ambient, ruleSet: null, terrain: [], ground: [], walls, tokens, objects, lights, notes: new Map(), drawings: new Map(),
     map: { asset: 'demo', width: DEMO_MAP_SIZE, height: DEMO_MAP_SIZE, levels: 4 },
     grid: { ...DEFAULT_GRID, size: DEMO_MAP_SIZE / s },
     arrival: [middle + ROOM / 2 + 0.5, middle + ROOM / 2 + 0.5],

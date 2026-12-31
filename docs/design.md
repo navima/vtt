@@ -1,6 +1,6 @@
 # Virtual Tabletop: Design Document
 
-Status: agreed, version 1.3, 2026-12-31. All milestones are built. Section 3 has the measurements and lists what is still to be measured.
+Status: agreed, version 1.4, 2026-12-31. All milestones are built. Section 3 has the measurements and lists what is still to be measured.
 
 ## 1. Summary
 
@@ -268,6 +268,19 @@ A wall is a line segment of one of these types:
 
 Walls are never drawn for players, since the map image already shows them. Doors appear as small markers. A secret door has no marker for players until the DM reveals it. Only the DM opens doors.
 
+### Elevation
+
+Every cell of the ground has a height, 0 unless the DM changes it. Tokens can be above the ground, for example when flying, and so can free-standing lights. All heights are in cells, like distances.
+
+- A creature is as tall as its size, and its eyes are at the top. A Medium creature on level ground therefore looks from height 1. A light it carries shines from there too. A token that covers several cells stands on the highest.
+- A free-standing light shines from one cell above the ground, plus its own height. An object that carries a light has it at the top, like a creature.
+- **Ground at least as high as the eye blocks sight, like a wall.** What lies on it or behind it cannot be seen from there. Lower ground never blocks, so whoever is on a hill sees everything below. Light follows the same rule.
+- **Creatures stand out above the ground.** A token whose top is higher than the eye is also visible if the straight line from the eye to its top is clear of the ground, although the ground it stands on is not. So a guard at the edge of a cliff is seen from below, and one further back is not. Enough light must reach it, which is decided in the same way.
+- Walls, closed doors and secret doors reach up without limit, so nobody sees over them.
+- Radii of sight, darkvision and light are measured on the map, without the difference in height.
+
+The first rule is a simplification: in reality, the edge of a cliff also hides what is right below it, and low ground behind a hill can be partly visible. With it, what one viewer sees remains a polygon around its position, so that masks, exploration and caching work as they do without elevation. The exact line is only used for tokens, which are few.
+
 ### Light levels
 
 There are three levels: **bright**, **low light** and **darkness**. Each scene has an ambient level, such as bright for daylight or darkness for a dungeon.
@@ -326,9 +339,10 @@ Viewers and lights use the same algorithm, because both ask which points are rea
 
 1. Walls are split where they cross, once per wall edit, because the sweep needs segments that meet only at their ends.
 2. A bounding-box check picks the walls within the radius. At this scale a plain scan is fast enough without a spatial index.
+   Edges between ground that blocks and ground that does not count as walls here. Which these are depends on the height of the eye, so there is one set of segments for each height of ground that is the lowest to block some viewer or light.
 3. An angular sweep over their endpoints produces a visibility polygon in O(n log n).
 
-Polygons are cached per origin. A token that both sees and carries a light needs only one polygon, clipped to each radius. A wall or door change recomputes only the origins that can see it: if no part of it lies in or on an origin's old polygon, nothing changes there. Changing the ambient level or switching a light needs no new polygons unless that light has none cached. Changing the rule set needs none at all, only new masks.
+Polygons are cached per origin. A token that both sees and carries a light needs only one polygon, clipped to each radius. A wall or door change recomputes only the origins that can see it: if no part of it lies in or on an origin's old polygon, nothing changes there. A change of height recomputes a polygon only if other ground blocks it now; painting the ground recomputes all. Changing the ambient level or switching a light needs no new polygons unless that light has none cached. Changing the rule set needs none at all, only new masks.
 
 The sweep orders endpoints by an angle substitute built from basic arithmetic rather than trigonometric functions, whose results can differ between JavaScript engines. This keeps server and client results aligned.
 
@@ -349,7 +363,7 @@ For a committed move of a viewer or light-carrying token, visibility is sampled 
 
 Server and client both do this with the same shared code, so no fog data is sent during play. The bitmap travels only in snapshots, as run lengths.
 
-A long move can need dozens of samples, which would not fit in one frame. The client therefore records exploration in a web worker, which follows the same events and returns the updated bitmap. The destination comes first and the path follows in slices. Each queued sample uses the walls and lights as they were when the move was committed, so a door closing in the meantime does not change the result.
+A long move can need dozens of samples, which would not fit in one frame. The client therefore records exploration in a web worker, which follows the same events and returns the updated bitmap. The destination comes first and the path follows in slices. Each sample starts from the height of the ground there. Each queued sample uses the walls, ground and lights as they were when the move was committed, so a door closing in the meantime does not change the result.
 
 The DM can reset exploration or reveal a whole scene. There is no manual fog brush.
 
@@ -358,14 +372,15 @@ The DM can reset exploration or reveal a whole scene. There is no manual fog bru
 Layers, bottom to top:
 
 1. Map tiles
-2. Difficult terrain
-3. Grid
-4. Objects and door markers
-5. Lighting and fog
-6. Permanent drawings
-7. Tokens
-8. Walls, light sources, hidden items and notes (DM only)
-9. Annotations, selection and measurement
+2. Edges between heights
+3. Difficult terrain
+4. Grid
+5. Objects and door markers
+6. Lighting and fog
+7. Permanent drawings
+8. Tokens
+9. Walls, light sources, hidden items and notes (DM only)
+10. Annotations, selection and measurement
 
 - **Map tiles.** An 8192 × 8192 image takes 256 MB as an uncompressed texture, so maps are not loaded whole. On upload, the server cuts them into 512 px WebP tiles at several zoom levels. The client loads what the viewport needs and evicts the least recently used tiles.
 - **Lighting and fog.** The light and vision masks (section 6) are drawn at half the screen resolution, and only when vision, lighting or the camera changes. One final shader pass combines the vision mask with the explored bitmap and softens the edges. Panning redraws the masks on the GPU but recomputes no polygons. Tokens are drawn above the fog, dimmed or greyed as a whole, so that they are never cut at its edge.
@@ -514,6 +529,15 @@ The DM paints cells as difficult or greater difficult terrain, with a brush or a
 - Everyone sees terrain, below the fog. In the player view, cells that are not explored add nothing to a distance, which would give them away.
 - It is part of the scene, not a set of items: runs of cells per row, at most 20,000. One event (`terrain.painted`) changes any number of cells. When the grid is adjusted, each new cell takes the level found at its middle, so it is best to set the grid first.
 
+### Painting elevation
+
+The DM paints heights like terrain, with a brush or as an area. Section 6 explains what they do to sight and light.
+
+- Heights are multiples of half a cell, from -50 to 50. They are kept like terrain, as at most 10,000 runs, and changed by one event (`ground.painted`).
+- Everyone sees where the ground rises, below the fog: a bright rim on the higher side and a shadow on the lower one. With the tool, the DM also sees colours for high and low ground, and the height of the cell under the pointer.
+- The height of a token above the ground is a field of the token that only the DM changes. Everyone who sees the token sees the height below it. When the token moves, it keeps this height above the ground.
+- Elevation neither stops moves nor adds to distances. The DM decides who can climb.
+
 ### Pings
 
 The DM can ping a place, token, object or door to draw everyone's attention to it, with the ping tool or the right-click menu.
@@ -544,7 +568,7 @@ Positions are stored as continuous coordinates in cell units. Snapping is a clie
 | `seat` | id, campaign, data, invite hash | name, role, colour, muted |
 | `login` | cookie hash, seat, expiry | |
 | `asset` | id (content hash), campaign, data | kind, name, dimensions, zoom levels |
-| `scene` | id, campaign, data, explored bitmap | name, map, grid settings, ambient light, rule set override, arrival point |
+| `scene` | id, campaign, data, explored bitmap | name, map, grid settings, terrain, elevation, ambient light, rule set override, arrival point |
 | `item` | scene, kind, id, data | one wall, token, object or light with all its fields |
 
 `data` is JSON in the same form as in memory. The server never queries by these fields, because a room keeps its whole state in memory. After a command it writes only the rows whose items changed.
@@ -566,6 +590,7 @@ The DM can export a campaign as a zip file and import it on any server.
 ## 11. Testing
 
 - **Vision:** unit tests for corners, touching walls, tokens on a wall line and doors, plus randomised comparison with a slow ray-casting reference.
+- **Elevation:** views from below, above and the air, plus randomised comparison with a slow reference that follows each line over random hills.
 - **Lighting:** a test for every combination of rule set, ambient level, light and sense, for lights blocked by walls, and for carried lights revealing areas along a path. CPU results are compared with rendered masks.
 - **Reducer:** random event sequences applied in Node and in browsers must give identical state.
 - **Permissions:** a test for every action and role combination in section 8, sent directly to the server, with player movement on and off.
@@ -614,6 +639,7 @@ M1 comes first because line of sight with lighting on weak hardware is the main 
 | Revealed objects stay visible in explored areas | Hide them when out of sight | Objects behave like part of the map; tokens do not |
 | One initiative tracker per campaign | One per map | Turn order carries over when the map changes |
 | Players only move granted tokens and annotate | Players open doors, carry out turns or switch lights | The DM handles every world interaction |
+| Higher ground blocks sight as a whole | Exact lines over the ground | Fast and easy to predict; the foot of a cliff is visible from its top |
 | Terrain shows what a move costs | Enforce it | The DM polices movement, as with turns |
 | Walls stop player moves, not DM moves | No movement blocking | Moves are checked against walls on the server |
 | Movement is not tied to turns | Only the current entry may move | The DM polices turn order |
