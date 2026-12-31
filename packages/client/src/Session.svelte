@@ -326,7 +326,7 @@
           {/if}
           <button class={{ locked: !s.campaign.playerMovement }} aria-pressed={s.campaign.playerMovement} title="Whether players can move their tokens (M)" aria-label="Player movement: {s.campaign.playerMovement ? 'on' : 'off'}" onclick={toggleMovement}>{small.current ? 'Movement' : 'Player movement'}: {s.campaign.playerMovement ? 'on' : 'off'}</button>
           <button aria-pressed={s.role !== 'dm'} onclick={() => change(() => game.preview(s.role === 'dm'))}>Player view</button>
-          {#if dm}<label class="check"><input type="checkbox" checked={s.fog} onchange={(e) => change((v) => (v.dmFog = e.currentTarget.checked))} /> Fog</label>{/if}
+          {#if dm}{@render iconButton('fog', 'Fog', 'Show the fog of war on your map. Players always see it.', () => change((v) => (v.dmFog = !v.dmFog)), s.fog)}{/if}
           {#if s.scene.id !== s.campaign.activeScene}<span class="badge">Editing "{s.scene.name}", players are elsewhere</span>{/if}
         </div>
       {/if}
@@ -433,6 +433,8 @@
   .phase button[aria-pressed='true'] { background: var(--accent); }
   .phase button:first-child { border-radius: 5px 0 0 5px; }
   .phase button:last-child { border-radius: 0 5px 5px 0; margin-left: -1px; }
+  /* As high as the buttons with text. */
+  .bar .icon { height: auto; align-self: stretch; }
   .bar .locked { background: #6b2f2f; border-color: #c96a6a; }
   .menu { position: absolute; width: 180px; padding: 5px; gap: 2px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.5); }
   .menu button { background: none; border-color: transparent; text-align: left; }
