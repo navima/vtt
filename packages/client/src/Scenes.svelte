@@ -1,6 +1,6 @@
 <script lang="ts">
   import { LIGHT_LEVELS, RULE_SETS, type CampaignState, type Command, type Grid, type Level, type RuleSet, type SceneInfo, type SceneState } from '@vtt/shared';
-  import { exportUrl, importCampaign } from './api';
+  import { RULES_HINT } from './fields';
   import ImagePicker from './ImagePicker.svelte';
   import type { OnlineGame } from './online';
 
@@ -63,24 +63,6 @@
     if (Number.isNaN(v) || !e.currentTarget.validity.valid) e.currentTarget.value = String(old);
     else use(v);
   }
-  let importing = $state(false);
-  let importError = $state('');
-  let importInput: HTMLInputElement;
-  async function importFile() {
-    const file = importInput.files?.[0];
-    importInput.value = '';
-    if (!file) return;
-    importing = true;
-    importError = '';
-    try {
-      location.assign(`/c/${(await importCampaign(file)).campaign}`);
-    } catch (e) {
-      importError = (e as Error).message;
-      importing = false;
-    }
-  }
-
-  const RULES_HINT = 'Darkvision distances are not converted. Check them on your tokens.';
 </script>
 
 <ul class="list">
@@ -155,23 +137,6 @@
 </div>
 <label class="check"><input type="checkbox" checked={scene.grid.snap} onchange={(e) => grid({ snap: e.currentTarget.checked })} /> Snap to grid (Alt bypasses)</label>
 <label class="check"><input type="checkbox" checked={scene.grid.hidden ?? false} onchange={(e) => grid({ hidden: e.currentTarget.checked })} /> Hide grid lines</label>
-
-<hr />
-<h2>Campaign</h2>
-<label class="field">Name<input value={campaign.name} maxlength="80" onchange={(e) => (e.currentTarget.value.trim() ? game.send({ type: 'campaign.change', change: { name: e.currentTarget.value } }) : (e.currentTarget.value = campaign.name))} /></label>
-<label class="field" title={RULES_HINT}>Default light and vision rules
-  <select value={campaign.ruleSet} onchange={(e) => { game.send({ type: 'campaign.change', change: { ruleSet: e.currentTarget.value as RuleSet } }); game.onNotice(RULES_HINT); }}>
-    {#each Object.entries(RULE_SETS) as [k, label]}<option value={k}>{label}</option>{/each}
-  </select>
-</label>
-<div class="wrap">
-  <a class="button" href={exportUrl(campaign.id)} download="{campaign.name}.zip" title="Save all scenes, images and seats as a zip file">Export</a>
-  <button disabled={importing} title="Add the campaign in a zip file as a new one" onclick={() => importInput.click()}>Import…</button>
-  <input type="file" accept=".zip,application/zip" hidden aria-label="Campaign file" bind:this={importInput} onchange={importFile} />
-</div>
-{#if importing}<p role="status">Importing the campaign…</p>{/if}
-{#if importError}<p role="alert">{importError}</p>{/if}
-<p class="muted">Importing creates a new campaign and leaves this one as it is. Invite links are not exported, so players need new ones.</p>
 
 {#if picking}
   <ImagePicker campaign={campaign.id} kind="map" onclose={() => (picking = null)} onpick={(asset, image) => {

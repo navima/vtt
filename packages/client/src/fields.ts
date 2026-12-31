@@ -13,3 +13,5 @@ export function optionalNumber(e: Input, old: number | null, use: (v: number | n
   if (!validity.valid) e.currentTarget.value = old === null ? '' : String(old);
   else use(Number.isNaN(v) ? null : v);
 }
+
+export const RULES_HINT = 'Darkvision distances are not converted. Check them on your tokens.';

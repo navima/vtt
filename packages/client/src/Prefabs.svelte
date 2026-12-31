@@ -12,9 +12,8 @@
     scene: SceneState;
     rules: RuleSet;
     onplace: (prefab: Prefab, at: Point) => void;
-    onclose: () => void;
   }
-  let { game, view, campaign, scene, rules, onplace, onclose }: Props = $props();
+  let { game, view, campaign, scene, rules, onplace }: Props = $props();
 
   /** Pointer movement below this is a click, in CSS pixels. */
   const SLOP = 6;
@@ -100,7 +99,6 @@
     <button class="danger" onclick={() => remove(edited!)}>Delete</button>
   </div>
 {:else}
-  <div class="row"><h2 class="grow">Prefabs</h2><button class="quiet" title="Close (B)" aria-label="Close prefabs" onclick={onclose}>✕</button></div>
   <div class="pair">
     <button onclick={() => add('tokens')}>New token</button>
     <button onclick={() => add('objects')}>New object</button>

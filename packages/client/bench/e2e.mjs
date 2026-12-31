@@ -56,8 +56,45 @@ const button = (p, name) => p.getByRole('button', { name, exact: typeof name ===
 const until = async (name, p, test, arg) => check(name, await p.waitForFunction(test, arg, { timeout: 5000 }).then(() => true, () => false));
 
 try {
-  const dm = await open('dm', `${origin}/join#${store.createInvite(store.dmSeat(campaign))}`);
+  // Wide enough for two panels beside the part of the map that is used.
+  const dm = await open('dm', `${origin}/join#${store.createInvite(store.dmSeat(campaign))}`, { viewport: { width: 1900, height: 900 } });
   await shot(dm, 'e2e-1-dm-first-start');
+
+  // Panels are bars of their own
+  const bars = (p) => p.locator('.column').evaluateAll((all) => all.map((e) => e.getAttribute('aria-label')).join());
+  const pick = () => dm.evaluate(() => view.select([...game.scene.tokens.keys()][0], false));
+  check('nothing selected, no selection panel', (await bars(dm)) === '', await bars(dm));
+  await pick();
+  await until('it appears with a selection', dm, () => document.querySelector('.column')?.getAttribute('aria-label') === 'Selection');
+  for (const name of ['Prefabs', 'People', 'Campaign', 'Scene', 'Initiative']) await button(dm, name).click();
+  check('all panels can be open at once', (await bars(dm)) === 'Selection,Initiative,Scene,Campaign,People,Prefabs', await bars(dm));
+  await shot(dm, 'e2e-1-dm-all-panels');
+  check('and leave the tools and part of the map free', await dm.evaluate(() => document.elementFromPoint(150, 450)?.tagName === 'CANVAS' && document.querySelector('.tools').getBoundingClientRect().left === 8));
+  await button(dm, 'Close campaign').click();
+  for (const name of ['Prefabs', 'People', 'Scene', 'Initiative']) await button(dm, name).click();
+  check('and are closed one by one', (await bars(dm)) === 'Selection', await bars(dm));
+  await dm.keyboard.press('Escape');
+  await until('without a selection its panel hides', dm, () => !document.querySelector('.column'));
+  await button(dm, 'Initiative').click();
+  check('bars are only as high as their contents, with the map below', await dm.evaluate(() => ['.tools', '.column', '.rail'].every((c) => {
+    const { left, width, bottom } = document.querySelector(c).getBoundingClientRect();
+    return bottom < innerHeight - 100 && document.elementFromPoint(left + width / 2, bottom + 40)?.tagName === 'CANVAS';
+  })));
+  await button(dm, 'Initiative').click();
+  await pick();
+  await until('and comes back with the next one', dm, () => !!document.querySelector('.column'));
+  await button(dm, 'Close selection').click();
+  await dm.keyboard.press('Escape');
+  await pick();
+  await dm.waitForTimeout(100);
+  check('but not after it was closed by hand', (await bars(dm)) === '', await bars(dm));
+  await button(dm, 'Selection').click();
+  check('until it is opened again', (await bars(dm)) === 'Selection', await bars(dm));
+  await dm.keyboard.press('Escape');
+  check('tools without options have no second bar', (await dm.locator('.options').count()) === 0);
+  await button(dm, 'Walls').click();
+  check('those with options have one beside them', await dm.evaluate(() => document.querySelector('.options').getBoundingClientRect().left - document.querySelector('.tools').getBoundingClientRect().right === 6));
+  await button(dm, 'Move').click();
 
   // Invites
   await button(dm, 'People').click();
@@ -71,13 +108,14 @@ try {
   await button(dm, 'New link for Spectators').click();
   const watch = await dm.getByLabel('Invite link').inputValue();
   await button(dm, 'Close').click();
+  await button(dm, 'People').click();
   const spectator = await open('spectator', watch);
-  check('players get no editing tools', (await player.getByRole('button', { name: 'Scenes' }).count()) === 0 && (await button(player, /^Walls/).count()) === 0);
+  check('players get no editing tools', (await player.getByRole('button', { name: 'Scene' }).count()) === 0 && (await button(player, /^Walls/).count()) === 0);
   check('everyone gets the view of their role', String(await Promise.all([dm, player, spectator].map((p) => p.evaluate(() => `${game.role} ${view.dmLayer.visible}`)))) === 'dm true,player false,spectator false');
   check('spectators cannot draw', (await button(spectator, /^Draw/).count()) === 0 && (await button(player, /^Draw/).count()) === 1);
 
   // Two scenes from images
-  await button(dm, 'Scenes').click();
+  await button(dm, 'Scene').click();
   for (const name of ['Forest', 'Crypt']) {
     await button(dm, 'New from image…').click();
     await dm.locator('dialog input[type=file]').setInputFiles(maps[name]);
@@ -246,6 +284,7 @@ try {
   await player.waitForFunction(() => game.campaign.playerMovement);
 
   // Encounter
+  await button(dm, 'Scene').click();
   await button(dm, 'Initiative').click();
   await click(dm, 6.5, 9.5);
   await button(dm, 'Add selected tokens (1)').click();
@@ -270,6 +309,7 @@ try {
   await drag(player, [6, 6], [9, 6]);
   await until('drawings appear for the others', spectator, () => view.strokes.size === 1 && [...view.strokes.values()][0].points.at(-2) > 8.9);
   await shot(dm, 'e2e-6-dm-encounter');
+  await button(dm, 'Initiative').click();
 
   // Permanent drawings
   const drawings = (n) => game.scene.drawings.size === n && view.drawings.size === n;
@@ -500,18 +540,18 @@ try {
   await shot(dm, 'e2e-9-stats-dm');
   await shot(player, 'e2e-9-stats-player');
 
-  // Prefabs: made in the drawer, dragged onto the map
+  // Prefabs: made in their panel, dragged onto the map
   await dm.keyboard.press('Escape');
   await dm.keyboard.press('b');
-  const drawer = dm.getByRole('region', { name: 'Prefabs' });
-  await drawer.getByRole('button', { name: 'New token' }).click();
+  const prefabs = dm.getByRole('region', { name: 'Prefabs' });
+  await prefabs.getByRole('button', { name: 'New token' }).click();
   // Without waiting for an answer in between.
-  for (const [label, value] of [['Name', 'Goblin'], ['Maximum', '7'], ['AC', '15']]) { const f = drawer.getByLabel(label, { exact: true }); await f.fill(value); await f.press('Enter'); }
+  for (const [label, value] of [['Name', 'Goblin'], ['Maximum', '7'], ['AC', '15']]) { const f = prefabs.getByLabel(label, { exact: true }); await f.fill(value); await f.press('Enter'); }
   await until('a prefab is made', dm, () => [...game.campaign.prefabs.values()].some((p) => p.item.name === 'Goblin' && p.item.stats?.hp === 7 && p.item.stats.ac === 15));
   await shot(dm, 'e2e-9-prefab-edit');
-  await drawer.getByRole('button', { name: '‹ Prefabs' }).click();
+  await prefabs.getByRole('button', { name: '‹ Prefabs' }).click();
   const goblins = () => [...game.scene.tokens.values()].filter((t) => t.name.startsWith('Goblin'));
-  const card = drawer.getByRole('button', { name: /^Goblin/ });
+  const card = prefabs.getByRole('button', { name: /^Goblin/ });
   const carry = async (x, y) => {
     const b = await card.boundingBox();
     await dm.mouse.move(b.x + 20, b.y + 20);
@@ -545,7 +585,7 @@ try {
   await click(dm, chest.x, chest.y);
   await button(dm, 'Save as prefab').click();
   await until('an object on the map is saved as a prefab', dm, () => [...game.campaign.prefabs.values()].some((p) => p.kind === 'objects'));
-  check('players have no drawer', (await button(player, /^Prefabs/).count()) === 0);
+  check('players have no prefabs', (await button(player, /^Prefabs/).count()) === 0);
   await dm.keyboard.press('Escape');
   await dm.evaluate(() => document.activeElement.blur());
   await dm.keyboard.press('b');
@@ -566,7 +606,7 @@ try {
   };
   const camera = () => phone.evaluate(() => ({ ...view.camera }));
   await shot(phone, 'e2e-9-phone');
-  check('the side panel starts folded on a phone', (await button(phone, 'Show panel').count()) === 1);
+  check('panels start closed on a phone', (await bars(phone)) === '', await bars(phone));
 
   await swipe([6.5, 9.5], [7.5, 9.5]);
   await until('a finger moves a token', phone, () => [...game.scene.tokens.values()].some((t) => t.name === 'Mira' && t.x === 7.5));
@@ -665,17 +705,18 @@ try {
   await fingers('touchEnd');
   await until('a finger drags a prefab onto the map', phone, () => [...game.scene.tokens.values()].some((t) => t.name === 'Goblin' && t.x === 8.5 && t.y === 8.5));
   await phone.evaluate(() => view.deleteSelection());
-  await button(phone, /^Prefabs/).tap();
-  await button(phone, 'Show panel').tap();
+  await button(phone, 'People').tap();
+  await button(phone, 'Scene').tap();
+  check('a phone shows one panel at a time', (await bars(phone)) === 'Scene', await bars(phone));
   await shot(phone, 'e2e-12-phone-panel');
-  check('the panel fits its content', await phone.evaluate(() => [...document.querySelectorAll('aside section')].every((s) => s.scrollWidth <= s.clientWidth)));
+  check('the panel fits its content', await phone.evaluate(() => [...document.querySelectorAll('.column')].every((s) => s.scrollWidth <= s.clientWidth)));
   await phone.context().close();
 
   // Switching during a drag
   await player.mouse.move(...(await at(player, 6.5, 9.5)));
   await player.mouse.down();
   await player.mouse.move(...(await at(player, 8.5, 9.5)), { steps: 5 });
-  await button(dm, 'Scenes').click();
+  await button(dm, 'Scene').click();
   await dm.locator('li', { has: button(dm, 'Forest') }).getByRole('button', { name: 'Activate' }).click();
   check('granted tokens are preselected', await dm.getByRole('dialog').getByLabel('Mira').isChecked());
   await dm.getByRole('dialog').getByRole('button', { name: 'Activate' }).click();
@@ -738,7 +779,7 @@ try {
   const second = await dm.context().newPage();
   second.on('pageerror', (e) => errors.push(`import: ${e.stack}`));
   await second.goto(dm.url());
-  await button(second, 'Scenes').click();
+  await button(second, 'Campaign').click();
   const [download] = await Promise.all([second.waitForEvent('download'), second.getByRole('link', { name: 'Export' }).click()]);
   check('the export is named after the campaign', download.suggestedFilename() === 'E2E.zip', download.suggestedFilename());
   const archive = join(data, 'E2E.zip');

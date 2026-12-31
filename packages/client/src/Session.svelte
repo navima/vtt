@@ -1,7 +1,9 @@
 <script lang="ts">
   import { GROUND_STEP, MAX_GROUND, TERRAIN, newId, nextName, placePrefab, prefabOf, type Point, type Prefab, type TerrainLevel, type Wall } from '@vtt/shared';
-  import { onMount } from 'svelte';
+  import { onMount, tick as rendered } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
+  import Campaign from './Campaign.svelte';
+  import Icon, { type IconName } from './Icon.svelte';
   import Initiative from './Initiative.svelte';
   import Inspector from './Inspector.svelte';
   import { OnlineGame } from './online';
@@ -19,16 +21,19 @@
   let view = $state.raw<MapView>();
   let failure = $state('');
   let notice = $state('');
-  let tab = $state<'initiative' | 'scenes' | 'people'>('initiative');
   let menu = $state.raw<{ x: number; y: number; hit: Hit | null; at: Point } | null>(null);
   let tip = $state.raw<{ name: string; x: number; y: number } | null>(null);
   /** There may be no keyboard, so its functions need buttons. */
   const touch = new MediaQuery('any-pointer: coarse');
-  // On a small screen the panel would cover most of the map. Same width as in the styles below.
+  // Same width as in the styles below.
   const small = new MediaQuery('max-width: 900px');
-  let collapsed = $state(small.current);
-  let toolsWidth = $state(0);
-  let drawer = $state(false);
+  type Panel = 'selection' | 'initiative' | 'scene' | 'campaign' | 'people' | 'prefabs';
+  /** In the order in which they were opened. */
+  let opened = $state.raw<readonly Panel[]>([]);
+  let leftWidth = $state(0);
+  let rightWidth = $state(0);
+  let columnsWidth = $state(0);
+  let barWidth = $state(0);
   let tick = $state(0);
   /** The note that was just placed, whose text comes next. */
   let written = $state('');
@@ -46,6 +51,19 @@
   }
   const refresh = () => (s = read());
   const dm = $derived(s.role === 'dm');
+
+  const PANELS: [Panel, string, string][] = [
+    ['selection', 'Selection', 'Selected token, object, wall, light or note. Appears while something is selected.'], ['initiative', 'Initiative', 'Initiative'], ['scene', 'Scene', 'Scenes, map and grid'],
+    ['campaign', 'Campaign', 'Campaign settings, export and import'], ['people', 'People', 'Players, spectators and invite links'], ['prefabs', 'Prefabs', 'Tokens and objects to drag onto the map (B)'],
+  ];
+  const panels = $derived(PANELS.filter(([p]) => dm || p === 'initiative'));
+  /** A small screen has room for one. */
+  const isOpen = (panel: Panel) => (small.current ? opened.at(-1) === panel : opened.includes(panel));
+  /** The selection stays open but out of sight while there is none, and comes back with the next. */
+  const shown = $derived(panels.filter(([p]) => isOpen(p) && (p !== 'selection' || s.selection.length > 0)));
+  const openPanel = (panel: Panel) => (opened = small.current ? [panel] : [...opened.filter((p) => p !== panel), panel]);
+  const closePanel = (panel: Panel) => (opened = small.current ? [] : opened.filter((p) => p !== panel));
+  const togglePanel = (panel: Panel) => (isOpen(panel) ? closePanel(panel) : openPanel(panel));
 
   let noticeTimer = 0;
   function showNotice(text: string) {
@@ -85,17 +103,18 @@
     game.onStrokesCleared = () => v.clearAnnotations();
     const update = game.exploration.onUpdate;
     game.exploration.onUpdate = () => { update(); tick++; };
-    v.showParty();
+    if (!small.current) opened = [game.role === 'dm' ? 'selection' : 'initiative'];
     refresh();
+    // What the panels cover is known only once they are there.
+    await rendered();
+    v.showParty();
     Object.assign(window, { game, view: v });
   }
   onMount(() => () => dispose());
-  // The DM's buttons take two rows on a phone.
-  const barWraps = $derived(s.seatRole === 'dm');
-  // Matches the places of the panels in the styles below. An open panel on a small screen covers nearly everything, so it does not count.
+  // On a small screen, the heights of the rows in the styles below. An open panel there covers nearly half, so it does not count.
   $effect(() => view?.setCovered(small.current
-    ? { left: 0, right: 0, top: barWraps ? 96 : 56, bottom: touch.current ? 130 : 72 }
-    : { left: toolsWidth + 12 + (drawer && dm ? 268 : 0), right: collapsed ? 0 : 302, top: 56, bottom: touch.current ? 64 : 0 }));
+    ? { left: 0, right: 0, top: s.seatRole === 'dm' ? 116 : 60, bottom: 64 + (hasOptions ? 66 : 0) + (touch.current ? 60 : 0) }
+    : { left: leftWidth + 8, right: rightWidth + 8, top: s.seatRole === 'dm' ? 60 : 0, bottom: touch.current ? 64 : 0 }));
 
   function change(run: (v: MapView) => void) {
     if (!view) return;
@@ -113,7 +132,7 @@
     else if (what === 'note') {
       game.edit({ type: 'items.added', kind: 'notes', items: [{ id, x, y, text: 'Note' }] });
       // The text is entered there.
-      collapsed = false;
+      openPanel('selection');
       written = id;
     } else if (what === 'object') game.edit({ type: 'items.added', kind: 'objects', items: [{ id, name: 'Object', x, y, size: 1, rotation: 0, image: null, note: '', hidden: true }] });
     else {
@@ -144,11 +163,6 @@
     change((v) => copies.forEach((id, i) => v.select(id, i > 0)));
   }
 
-  function toggleDrawer() {
-    drawer = !drawer;
-    // There is not enough room for both.
-    if (drawer && small.current) collapsed = true;
-  }
   function placeCopy(prefab: Prefab, at: Point) {
     const id = newId();
     game.edit(...placePrefab(prefab, at, game.scene, id));
@@ -158,7 +172,7 @@
     const prefab = prefabOf(game.scene, id);
     if (!prefab) return;
     game.request({ type: 'prefab.save', prefab }).then(() => {
-      if (!drawer) toggleDrawer();
+      if (!isOpen('prefabs')) openPanel('prefabs');
       showNotice(`"${prefab.item.name || 'Unnamed'}" is now a prefab`);
     }, (e: Error) => showNotice(e.message));
   }
@@ -182,31 +196,40 @@
     if (k === 'q' || k === 'e') return view.rotateSelection(k === 'q' ? -45 : 45);
     if (game.seatRole === 'dm' && k === 'm') return toggleMovement();
     if (!dm) return;
-    if (k === 'b') toggleDrawer();
+    if (k === 'b') togglePanel('prefabs');
     else if (k === 'h') view.toggleHidden();
     else if (k === 'n') game.send({ type: 'initiative.advance', by: 1 });
     else if (k === 'delete') view.deleteSelection();
   }
 
-  const TOOLS: [Tool, string, string, string][] = [
-    ['select', 'V', 'Move', 'Move and select. Shift-drag selects an area.'], ['draw', 'D', 'Draw', 'Draw for everyone to see. Drawings fade within 15 seconds, or stay if you choose Permanent.'],
+  const TOOLS: [Exclude<Tool, 'arrival'>, string, string, string][] = [
+    ['select', 'V', 'Move', 'Move and select. Shift-drag selects an area.'],
+    ['draw', 'D', 'Draw', 'Draw for everyone to see. Drawings fade within 15 seconds, or stay if you choose Permanent.'],
     ['measure', 'R', 'Measure', 'Measure a distance, or the area of a circle, square or cone'],
-    ['ping', 'P', 'Ping', 'Click a place, token, object or door to draw everyone\'s attention to it'], ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
+    ['ping', 'P', 'Ping', 'Click a place, token, object or door to draw everyone\'s attention to it'],
+    ['token', 'T', 'Token', 'Place a token'],
+    ['object', 'O', 'Object', 'Place an object. It starts hidden.'],
+    ['light', 'L', 'Light', 'Place a light'],
+    ['note', 'A', 'Note', 'Write a note on the map, such as the DC of a lock. Only the DM sees it.'],
+    ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
     ['terrain', 'G', 'Terrain', 'Mark difficult terrain. Distances over it also show the movement it takes. Esc during a drag cancels it.'],
     ['elevation', 'Z', 'Elevation', 'Raise or lower the ground. Ground as high as someone\'s eyes blocks their sight, and light in the same way. Point at a cell to see its height. Esc during a drag cancels it.'],
     ['erase', 'X', 'Erase', 'Erase walls, doors, windows and permanent drawings. Click one or drag across several. One drag erases either walls or drawings, whichever it touches first. Esc during a drag keeps them.'],
-    ['token', 'T', 'Token', 'Place a token'], ['object', 'O', 'Object', 'Place an object. It starts hidden.'], ['light', 'L', 'Light', 'Place a light'],
-    ['note', 'A', 'Note', 'Write a note on the map, such as the DC of a lock. Only the DM sees it.'],
   ];
   const tools = $derived(TOOLS.filter(([t]) => dm || t === 'select' || t === 'measure' || ((t === 'draw' || t === 'erase') && s.role === 'player'))
     .map((t): typeof t => (t[0] === 'erase' && !dm ? ['erase', 'X', 'Erase', 'Erase your own permanent drawings. Click one or drag across several. Esc during a drag keeps them.'] : t)));
+  /** These leave the map as it is. The others change what is on it. */
+  const LOOKING: readonly Tool[] = ['select', 'draw', 'measure', 'ping'];
+  const lookingTools = $derived(tools.filter(([t]) => LOOKING.includes(t)));
+  const editingTools = $derived(tools.filter(([t]) => !LOOKING.includes(t)));
+  const hasOptions = $derived(['draw', 'measure', 'wall', 'terrain', 'elevation'].includes(s.tool));
   const SHAPES: [MapView['measureShape'], string, string][] = [
     ['line', 'Line', 'Distance between two points. Shift or right-click sets a corner.'], ['circle', 'Circle', 'Drag from the centre'], ['square', 'Square', 'Drag from corner to corner'],
     ['cone', 'Cone', 'Drag from the tip in any direction'],
   ];
   const WALLS: [Wall['kind'], string][] = [['wall', 'Wall'], ['door', 'Door'], ['window', 'Window']];
-  const LEVELS: [TerrainLevel, string][] = [
-    [1, 'Each cell costs one cell more to enter'], [2, 'Each cell costs two cells more to enter'], [0, 'Remove difficult terrain'],
+  const LEVELS: [TerrainLevel, IconName, string][] = [
+    [1, 'difficult', 'Each cell costs one cell more to enter'], [2, 'greater', 'Each cell costs two cells more to enter'], [0, 'normal', 'Remove difficult terrain'],
   ];
   const door = $derived(menu?.hit?.kind === 'walls' ? s.scene.walls.get(menu.hit.id) : undefined);
   const lamp = $derived(menu?.hit?.kind === 'lights' ? s.scene.lights.get(menu.hit.id) : undefined);
@@ -219,109 +242,120 @@
 <svelte:window onkeydown={key} onpointerdown={(e) => { if (menu && !(e.target as Element).closest('.menu')) menu = null; }} />
 <svelte:head><title>{s.campaign ? `${s.campaign.name} – VTT` : 'VTT'}</title></svelte:head>
 
-{#snippet wallSnap()}<button aria-pressed={s.wallSnap} title="Snap to the grid and to the ends of other walls (Alt bypasses)" onclick={() => change((v) => (v.wallSnap = !v.wallSnap))}>Snap</button>{/snippet}
+{#snippet iconButton(icon: IconName, label: string, title: string, run: () => void, pressed?: boolean)}
+  <button class="icon" aria-label={label} aria-pressed={pressed} {title} onclick={run}><Icon name={icon} /></button>
+{/snippet}
+
+{#snippet toolButtons(list: typeof TOOLS)}
+  {#each list as [tool, k, label, title] (tool)}{@render iconButton(tool, label, `${label} (${k}): ${title}`, () => setTool(tool), s.tool === tool)}{/each}
+{/snippet}
+
+{#snippet option(icon: IconName, label: string, pressed: boolean, title: string, set: (v: MapView) => void)}
+  <button class="option" aria-pressed={pressed} {title} onclick={() => change(set)}><Icon name={icon} />{label}</button>
+{/snippet}
 
 {#snippet paintShape()}
   <hr />
-  <button aria-pressed={!s.paintArea} title="Paint the cells you drag across" onclick={() => change((v) => (v.paintArea = false))}>Brush</button>
-  <button aria-pressed={s.paintArea} title="Fill the area from corner to corner" onclick={() => change((v) => (v.paintArea = true))}>Area</button>
+  {@render option('brush', 'Brush', !s.paintArea, 'Paint the cells you drag across', (v) => (v.paintArea = false))}
+  {@render option('area', 'Area', s.paintArea, 'Fill the area from corner to corner', (v) => (v.paintArea = true))}
 {/snippet}
 
 <main>
   <div class="map" bind:this={host}></div>
 
-  {#if s.ready && view}
-    <nav class="panel tools" aria-label="Tools" bind:offsetWidth={toolsWidth}>
-      {#each tools as [tool, k, label, title]}
-        <button aria-pressed={s.tool === tool} title="{title} ({k})" onclick={() => setTool(tool)}>{label}<kbd>{k}</kbd></button>
-      {/each}
-      {#if s.tool === 'draw'}
-        <hr />
-        <button aria-pressed={!s.drawPermanent} title="Drawings fade within 15 seconds" onclick={() => change((v) => (v.drawPermanent = false))}>Fading</button>
-        <button aria-pressed={s.drawPermanent} title="Drawings stay on the map until someone erases them (X)" onclick={() => change((v) => (v.drawPermanent = true))}>Permanent</button>
-      {/if}
-      {#if s.tool === 'measure'}
-        <hr />
-        {#each SHAPES as [shape, label, title]}<button aria-pressed={s.measureShape === shape} {title} onclick={() => change((v) => (v.measureShape = shape))}>{label}</button>{/each}
-      {/if}
-      {#if s.tool === 'wall'}
-        <hr />
-        {#each WALLS as [kind, label]}<button aria-pressed={s.wallKind === kind} onclick={() => change((v) => (v.wallKind = kind))}>{label}</button>{/each}
-        {#if !touch.current}
-          <hr />
-          {@render wallSnap()}
-        {/if}
-      {/if}
-      {#if s.tool === 'terrain'}
-        <hr />
-        {#each LEVELS as [level, title]}<button aria-pressed={s.terrainLevel === level} {title} onclick={() => change((v) => (v.terrainLevel = level))}>{TERRAIN[level]}</button>{/each}
-        {@render paintShape()}
-      {/if}
-      {#if s.tool === 'elevation'}
-        <hr />
-        <label class="field height" title="In cells of {s.scene.grid.distance} {s.scene.grid.unit}. Negative numbers dig a pit, 0 makes the ground level.">Height in cells
-          <input type="number" min={-MAX_GROUND} max={MAX_GROUND} step={GROUND_STEP} value={s.groundHeight} onchange={(e) => {
-            const { valueAsNumber: height, validity } = e.currentTarget;
-            if (validity.valid && !Number.isNaN(height)) change((v) => (v.groundHeight = height));
-            else e.currentTarget.value = String(s.groundHeight);
-          }} />
-          <span class="muted">= {Math.round(s.groundHeight * s.scene.grid.distance * 100) / 100} {s.scene.grid.unit}</span>
-        </label>
-        {@render paintShape()}
-      {/if}
-      <hr />
-      {#if dm}<button aria-pressed={drawer} title="Tokens and objects to drag onto the map (B)" onclick={toggleDrawer}>Prefabs<kbd>B</kbd></button>{/if}
-      <button title="Show the whole map (F)" onclick={() => change((v) => v.fitScene())}>Fit<kbd>F</kbd></button>
-      <button aria-pressed={s.directed} title="Directed camera: keep all tokens that players can see on the screen. Moving the map yourself turns it off. (C)" onclick={toggleDirected}>Directed<kbd>C</kbd></button>
-    </nav>
-
-    {#if s.seatRole === 'dm'}
-      <div class="panel bar">
-        <button class={{ locked: !s.campaign.playerMovement }} aria-pressed={s.campaign.playerMovement} title="Whether players can move their tokens (M)" onclick={toggleMovement}>Player movement: {s.campaign.playerMovement ? 'on' : 'off'}</button>
-        <button aria-pressed={s.role !== 'dm'} onclick={() => change(() => game.preview(s.role === 'dm'))}>Player view</button>
-        {#if dm}<label class="check"><input type="checkbox" checked={s.fog} onchange={(e) => change((v) => (v.dmFog = e.currentTarget.checked))} /> Fog</label>{/if}
-        {#if s.scene.id !== s.campaign.activeScene}<span class="badge">Editing "{s.scene.name}", players are elsewhere</span>{/if}
-      </div>
-    {/if}
-
-    {#if touch.current && s.role !== 'spectator'}
-      <div class="panel touch" role="group" aria-label="Touch controls">
-        {#if s.drawingWall}<button class="primary" onclick={() => view!.endWall()}>End wall</button>{/if}
-        {#if turnable}
-          <button title="Rotate left" aria-label="Rotate left" onclick={() => view!.rotateSelection(-45)}>⟲</button>
-          <button title="Rotate right" aria-label="Rotate right" onclick={() => view!.rotateSelection(45)}>⟳</button>
-        {/if}
-        {#if dm && s.tool === 'select'}<button aria-pressed={s.extend} title="Tap to select several things, drag on the map to select an area" onclick={() => change((v) => (v.extend = !v.extend))}>Multi-select</button>{/if}
-        {#if s.tool === 'wall'}{@render wallSnap()}
-        {:else if s.scene.grid.snap}<button aria-pressed={!s.free} title="Snap to the grid" onclick={() => change((v) => (v.free = !v.free))}>Snap</button>{/if}
-      </div>
-    {/if}
-
-    <aside>
-      <button class="fold" aria-expanded={!collapsed} onclick={() => (collapsed = !collapsed)}>{collapsed ? 'Show panel' : 'Hide panel'}</button>
-      {#if !collapsed}
-        {#if dm && s.selection.length}
-          <section class="panel" aria-label="Selection"><Inspector {game} {view} {written} onwritten={() => (written = '')} onsaveprefab={savePrefab} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} {tick} /></section>
-        {/if}
-        <section class="panel">
-          {#if dm}
-            <div class="row tabs" role="group" aria-label="Panel">
-              {#each [['initiative', 'Initiative'], ['scenes', 'Scenes'], ['people', 'People']] as const as [t, label]}<button class="grow" aria-pressed={tab === t} onclick={() => (tab = t)}>{label}</button>{/each}
-            </div>
+  <div class="shell">
+    {#if s.ready && view}
+      <div class="left" bind:offsetWidth={leftWidth}>
+        <nav class="dock tools" aria-label="Tools">
+          {@render toolButtons(lookingTools)}
+          {@render iconButton('fit', 'Fit', 'Show the whole map (F)', () => change((v) => v.fitScene()))}
+          {@render iconButton('directed', 'Directed', 'Directed camera: keep all tokens that players can see on the screen. Moving the map yourself turns it off. (C)', toggleDirected, s.directed)}
+          {#if editingTools.length}
+            <hr />
+            {@render toolButtons(editingTools)}
           {/if}
-          {#if !dm || tab === 'initiative'}<Initiative {game} campaign={s.campaign} scene={s.scene} selection={s.selection} {dm} />
-          {:else if tab === 'scenes'}<Scenes {game} campaign={s.campaign} scene={s.scene} placing={s.tool === 'arrival'} onplacearrival={() => setTool('arrival')} />
-          {:else}<People {game} campaign={s.campaign} presence={s.presence} />{/if}
-        </section>
-      {/if}
-    </aside>
-
-    {#if dm && drawer}
-      <section class="panel drawer" aria-label="Prefabs" style:--left="{toolsWidth + 20}px">
-        <Prefabs {game} {view} campaign={s.campaign} scene={s.scene} rules={game.rules} onplace={placeCopy} onclose={toggleDrawer} />
-      </section>
+        </nav>
+        {#if hasOptions}
+          <div class="dock options" role="group" aria-label="Tool options">
+            {#if s.tool === 'draw'}
+              {@render option('fading', 'Fading', !s.drawPermanent, 'Drawings fade within 15 seconds', (v) => (v.drawPermanent = false))}
+              {@render option('permanent', 'Permanent', s.drawPermanent, 'Drawings stay on the map until someone erases them (X)', (v) => (v.drawPermanent = true))}
+            {:else if s.tool === 'measure'}
+              {#each SHAPES as [shape, label, title] (shape)}{@render option(shape, label, s.measureShape === shape, title, (v) => (v.measureShape = shape))}{/each}
+            {:else if s.tool === 'wall'}
+              {#each WALLS as [kind, label] (kind)}{@render option(kind, label, s.wallKind === kind, label, (v) => (v.wallKind = kind))}{/each}
+              <hr />
+              {@render option('snap', 'Snap', s.wallSnap, 'Snap to the grid and to the ends of other walls (Alt bypasses)', (v) => (v.wallSnap = !v.wallSnap))}
+            {:else if s.tool === 'terrain'}
+              {#each LEVELS as [level, icon, title] (level)}{@render option(icon, TERRAIN[level], s.terrainLevel === level, title, (v) => (v.terrainLevel = level))}{/each}
+              {@render paintShape()}
+            {:else if s.tool === 'elevation'}
+              <label class="field height" title="In cells of {s.scene.grid.distance} {s.scene.grid.unit}. Negative numbers dig a pit, 0 makes the ground level.">Height in cells
+                <input type="number" min={-MAX_GROUND} max={MAX_GROUND} step={GROUND_STEP} value={s.groundHeight} onchange={(e) => {
+                  const { valueAsNumber: height, validity } = e.currentTarget;
+                  if (validity.valid && !Number.isNaN(height)) change((v) => (v.groundHeight = height));
+                  else e.currentTarget.value = String(s.groundHeight);
+                }} />
+                <span class="muted">= {Math.round(s.groundHeight * s.scene.grid.distance * 100) / 100} {s.scene.grid.unit}</span>
+              </label>
+              {@render paintShape()}
+            {/if}
+          </div>
+        {/if}
+      </div>
     {/if}
-  {/if}
+
+    <div class="middle">
+      {#if s.ready && view && s.seatRole === 'dm'}
+        <div class="panel bar" bind:offsetWidth={barWidth} style:left="clamp(8px, calc(50vw - {leftWidth + 8 + barWidth / 2}px), calc(100% - {barWidth + 8}px))">
+          <button class={{ locked: !s.campaign.playerMovement }} aria-pressed={s.campaign.playerMovement} title="Whether players can move their tokens (M)" onclick={toggleMovement}>Player movement: {s.campaign.playerMovement ? 'on' : 'off'}</button>
+          <button aria-pressed={s.role !== 'dm'} onclick={() => change(() => game.preview(s.role === 'dm'))}>Player view</button>
+          {#if dm}<label class="check"><input type="checkbox" checked={s.fog} onchange={(e) => change((v) => (v.dmFog = e.currentTarget.checked))} /> Fog</label>{/if}
+          {#if s.scene.id !== s.campaign.activeScene}<span class="badge">Editing "{s.scene.name}", players are elsewhere</span>{/if}
+        </div>
+      {/if}
+      <div class="notices" role="status">
+        {#if notice && !(locked && notice === 'Movement locked')}<div>{notice}</div>{/if}
+        {#if s.status === 'offline'}<div>Connection lost, reconnecting…</div>{/if}
+        {#if locked}<div>Movement locked</div>{/if}
+      </div>
+      {#if s.ready && view && touch.current && s.role !== 'spectator'}
+        <div class="panel touch" role="group" aria-label="Touch controls">
+          {#if s.drawingWall}<button class="primary" onclick={() => view!.endWall()}>End wall</button>{/if}
+          {#if turnable}
+            <button title="Rotate left" aria-label="Rotate left" onclick={() => view!.rotateSelection(-45)}>⟲</button>
+            <button title="Rotate right" aria-label="Rotate right" onclick={() => view!.rotateSelection(45)}>⟳</button>
+          {/if}
+          {#if dm && s.tool === 'select'}<button aria-pressed={s.extend} title="Tap to select several things, drag on the map to select an area" onclick={() => change((v) => (v.extend = !v.extend))}>Multi-select</button>{/if}
+          {#if s.tool !== 'wall' && s.scene.grid.snap}<button aria-pressed={!s.free} title="Snap to the grid" onclick={() => change((v) => (v.free = !v.free))}>Snap</button>{/if}
+        </div>
+      {/if}
+    </div>
+
+    {#if s.ready && view}
+      <div class="right" bind:offsetWidth={rightWidth}>
+        {#if shown.length}
+          <div class={['columns', { overflowing: shown.length * 276 - 6 > columnsWidth }]} bind:clientWidth={columnsWidth}>
+            {#each shown as [panel, label] (panel)}
+              <section class="dock column" aria-label={label} {@attach (e) => e.scrollIntoView({ block: 'nearest', inline: 'nearest' })}>
+                <header class="row"><h2 class="grow">{label}</h2><button class="quiet" title="Close" aria-label="Close {label.toLowerCase()}" onclick={() => closePanel(panel)}><Icon name="close" size={16} /></button></header>
+                {#if panel === 'selection'}
+                  <Inspector {game} {view} {written} onwritten={() => (written = '')} onsaveprefab={savePrefab} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} {tick} />
+                {:else if panel === 'initiative'}<Initiative {game} campaign={s.campaign} scene={s.scene} selection={s.selection} {dm} />
+                {:else if panel === 'scene'}<Scenes {game} campaign={s.campaign} scene={s.scene} placing={s.tool === 'arrival'} onplacearrival={() => setTool('arrival')} />
+                {:else if panel === 'campaign'}<Campaign {game} campaign={s.campaign} />
+                {:else if panel === 'people'}<People {game} campaign={s.campaign} presence={s.presence} />
+                {:else}<Prefabs {game} {view} campaign={s.campaign} scene={s.scene} rules={game.rules} onplace={placeCopy} />{/if}
+              </section>
+            {/each}
+          </div>
+        {/if}
+        <nav class="dock rail" aria-label="Panels">
+          {#each panels as [panel, label, title] (panel)}{@render iconButton(panel, label, title, () => togglePanel(panel), isOpen(panel))}{/each}
+        </nav>
+      </div>
+    {/if}
+  </div>
 
   {#if menu && dm}
     <div class="panel menu" role="menu" style:left="{Math.min(menu.x, innerWidth - 200)}px" style:top="{Math.min(menu.y, innerHeight - (touch.current ? 295 : 225))}px">
@@ -340,11 +374,6 @@
   {/if}
 
   {#if tip}<div class="tip" style:left="{tip.x + 14}px" style:top="{tip.y + 16}px">{tip.name}</div>{/if}
-  <div class="notices" role="status">
-    {#if notice && !(locked && notice === 'Movement locked')}<div>{notice}</div>{/if}
-    {#if s.status === 'offline'}<div>Connection lost, reconnecting…</div>{/if}
-    {#if locked}<div>Movement locked</div>{/if}
-  </div>
   {#if failure || s.status === 'signed out' || !s.ready}
     <div class="cover">
       {#if failure}<p role="alert">{failure}</p>
@@ -359,42 +388,63 @@
   main { position: fixed; inset: 0; overflow: hidden; touch-action: pan-x pan-y; }
   .map { position: absolute; inset: 0; background: #000; }
   .map :global(canvas) { display: block; width: 100%; height: 100%; touch-action: none; -webkit-touch-callout: none; }
-  .tools { position: absolute; top: 12px; left: 12px; gap: 4px; padding: 6px; }
-  .tools button { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .height { width: min-content; min-width: 100%; }
-  kbd { font: inherit; color: var(--muted); }
-  .bar { position: absolute; top: 12px; left: 50%; translate: -50% 0; display: flex; align-items: center; padding: 6px; }
+  /* Bars at the sides and what is left between them. Clicks beside its parts reach the map. */
+  .shell { position: absolute; inset: 0; display: flex; padding: 8px; box-sizing: border-box; pointer-events: none; }
+  .dock, .bar, .touch { pointer-events: auto; }
+  .left, .right { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+  .left { flex: none; }
+  .dock { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-sizing: border-box; padding: 6px; max-height: calc(100vh - 16px); overflow: hidden auto; }
+  .tools, .options, .rail { display: flex; flex-direction: column; gap: 4px; flex: none; scrollbar-width: none; }
+  .tools > :global(*), .options > :global(*), .rail > :global(*) { flex: none; }
+  .tools hr, .options hr { margin: 10px 0; }
+  .icon { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; }
+  .icon:not([aria-pressed='true']):not(:hover) { background: none; border-color: transparent; }
+  /* Also under the pointer, which has just switched it on. */
+  .icon[aria-pressed='true'], .option[aria-pressed='true'] { background: var(--accent); }
+  .options { width: 84px; }
+  .option { display: grid; justify-items: center; gap: 2px; padding: 5px 2px; font-size: 11px; line-height: 1.2; }
+  .middle { position: relative; flex: 1 0 240px; min-width: 0; }
+  /* Below a short panel, the map can be used, unless the scrollbar is needed. */
+  .columns { display: flex; align-items: flex-start; gap: 6px; min-width: 0; overflow: auto hidden; scrollbar-width: thin; }
+  .overflowing { pointer-events: auto; }
+  .overflowing .column { max-height: calc(100vh - 32px); }
+  .column { flex: none; width: 270px; padding: 0 10px 10px; display: grid; gap: 9px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+  .column header { position: sticky; top: 0; z-index: 1; margin: 0 -10px; padding: 7px 6px 7px 10px; background: #18181c; border-bottom: 1px solid var(--line); }
+  .bar { position: absolute; top: 0; width: max-content; max-width: calc(100% - 16px); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; padding: 6px; }
   .bar .locked { background: #6b2f2f; border-color: #c96a6a; }
-  aside { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 290px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-  aside > * { pointer-events: auto; }
-  aside section { grid-template-columns: minmax(0, 1fr); overflow: auto; flex: 0 1 auto; min-height: 120px; }
-  .fold { align-self: flex-end; flex: none; background: var(--panel); border-color: var(--line); }
-  /* Below the bar at the top, which can be wide, and above the touch controls. */
-  .drawer { position: absolute; top: 60px; left: var(--left); width: 260px; max-height: calc(100% - 136px); box-sizing: border-box; grid-template-columns: minmax(0, 1fr); overflow: auto; }
   .menu { position: absolute; width: 180px; padding: 5px; gap: 2px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.5); }
   .menu button { background: none; border-color: transparent; text-align: left; }
   .menu button:hover { background: #383842; }
   .tip { position: absolute; padding: 3px 8px; border-radius: 5px; background: #18181c; border: 1px solid #4a4a54; pointer-events: none; }
-  .notices { position: absolute; bottom: 20px; left: 50%; translate: -50% 0; display: grid; gap: 6px; justify-items: center; pointer-events: none; }
+  .notices { position: absolute; bottom: 20px; left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 16px); display: grid; gap: 6px; justify-items: center; pointer-events: none; }
   .notices div { padding: 7px 14px; border-radius: 6px; background: #2b2b32; border: 1px solid #5a5a66; }
-  .touch { position: absolute; bottom: 12px; left: 12px; display: flex; gap: 6px; padding: 6px; }
+  .touch { position: absolute; bottom: 0; left: 8px; display: flex; gap: 6px; padding: 6px; }
   .touch:not(:has(button)) { display: none; }
   .cover { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(12 12 14 / 0.85); font-size: 16px; padding: 20px; text-align: center; }
 
   @media (pointer: coarse) {
-    kbd { display: none; }
-    .tools button, .touch button { justify-content: center; min-width: 44px; }
+    .icon { width: 44px; height: 44px; }
+    .touch button { min-width: 44px; }
   }
   @media (max-width: 900px) {
-    /* Tools move to the bottom, in reach of the thumbs. */
-    .tools { top: auto; bottom: 8px; left: 8px; max-width: calc(100% - 16px); display: flex; overflow-x: auto; }
-    .tools button { flex: none; }
-    .height { flex: none; width: 110px; min-width: 0; }
-    .tools hr { flex: none; width: 0; height: 24px; align-self: center; border: 0; border-left: 1px solid var(--line); margin: 0 2px; }
-    .touch { bottom: 72px; left: 8px; }
-    .bar { top: 8px; left: 8px; translate: none; flex-wrap: wrap; max-width: calc(100% - 130px); }
-    aside { top: 8px; right: 8px; bottom: 72px; width: min(290px, calc(100% - 16px)); }
-    .drawer { top: auto; bottom: 132px; left: 8px; right: 8px; width: auto; max-height: 40%; }
-    .notices { bottom: 132px; width: max-content; max-width: calc(100% - 16px); }
+    /* Bars at the sides would leave too little of the map. They become rows: panels at the top, tools at the bottom, in reach of the thumbs. */
+    .shell { flex-direction: column; gap: 6px; }
+    .left, .middle, .right { display: contents; }
+    .shell .dock { max-width: 100%; }
+    .tools, .options, .rail { flex-direction: row; overflow: auto hidden; padding: 4px; }
+    .tools hr, .options hr { width: 0; height: 24px; align-self: center; border: 0; border-left: 1px solid var(--line); margin: 0 8px; }
+    .options { width: auto; align-self: flex-start; }
+    .option { min-width: 58px; align-content: center; }
+    .height { width: 110px; }
+    .height .muted { display: none; }
+    .rail { order: 1; align-self: flex-end; }
+    .bar, .notices, .touch { position: static; translate: none; }
+    .bar { order: 2; align-self: flex-start; max-width: 100%; }
+    .notices { order: 3; margin-top: auto; align-self: center; }
+    .columns { order: 4; align-items: stretch; flex: 0 1 auto; min-height: 100px; max-height: 40%; }
+    .column { width: 100%; }
+    .touch { order: 5; align-self: flex-start; }
+    .options { order: 6; }
+    .tools { order: 7; align-self: flex-start; }
   }
 </style>

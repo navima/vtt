@@ -65,7 +65,7 @@ This also works while the server runs. To restore, stop the server and use the c
 
 ### Moving a campaign
 
-In the DM's "Scenes" panel, under "Campaign", **Export** saves the campaign as a zip file: scenes, explored areas, images, seats, token grants, initiative and prefabs. **Import…** adds such a file as a new campaign, on the same or another server, and makes you its DM. Existing campaigns are not changed. Invite links and logins are not in the file, so create new links for the players under "People". The file contains hidden things and DM notes.
+In the DM's "Campaign" panel, **Export** saves the campaign as a zip file: scenes, explored areas, images, seats, token grants, initiative and prefabs. **Import…** adds such a file as a new campaign, on the same or another server, and makes you its DM. Existing campaigns are not changed. Invite links and logins are not in the file, so create new links for the players under "People". The file contains hidden things and DM notes.
 
 ### More campaigns
 
@@ -73,8 +73,10 @@ In the DM's "Scenes" panel, under "Campaign", **Export** saves the campaign as a
 
 ## Preparing and running a game
 
+Tools are in the bar on the left: first those for looking and showing, below them those that change the map. Point at an icon to see its name and key. If a tool has options, they appear in a second bar next to it. The icons on the right open and close the panels: Selection, Initiative, Scene, Campaign, People and Prefabs. Any number of them can be open side by side. Selection is only visible while something is selected; close it to keep it away. Players and spectators only have Initiative. On a small screen, the tools are at the bottom, the panel icons at the top, and one panel is open at a time.
+
 1. **People:** enter a player's name and send them the link that appears. Create a link for spectators if you want any.
-2. **Scenes:** choose "New from image…". Set the cell size and offset until the grid matches the picture, then the ambient light.
+2. **Scene:** choose "New from image…". Set the cell size and offset until the grid matches the picture, then the ambient light.
 3. Draw the **walls** (W) from corner to corner. Doors and windows are types of wall. Corners snap to the grid and to other walls; turn off Snap, or hold Alt, to place them freely.
 4. Place **tokens** (T). For each character, turn on "Party member", set its senses and choose who may move it. Hit points, AC, speed, Perception and saving throws are optional. With a maximum of hit points, a token gets a health bar. Players see the bar, hit points and AC of party members and of tokens they may move, not of other creatures.
 5. Place **lights** (L) and **objects** (O). Objects start hidden; press H to reveal them. For creatures and things you need more than once, open the **prefabs** (B): make a token or object there, or select one on the map and choose "Save as prefab", then drag its picture onto the map as often as you like. Prefabs belong to the campaign, so they are there on every scene.

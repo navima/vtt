@@ -124,7 +124,7 @@ const TOUCH_REACH_CELLS = 0.8;
 /** Names and distances are shown this far from the finger, which would cover them otherwise. */
 const TOUCH_TIP_OFFSET = 75;
 /** Distances stay this far below the top of the screen, clear of the buttons there, in CSS pixels. */
-const TOUCH_LABEL_TOP = 130;
+const TOUCH_LABEL_TOP = 160;
 /** The directed camera leaves this much room around the tokens when it moves, in cells. */
 const DIRECTED_MARGIN = 2;
 /** It moves once a token is closer than this to the edge, in cells. */
@@ -390,7 +390,10 @@ export class MapView {
 
   private showScene() {
     const { cols, rows } = this.game.scene;
-    this.centreOn(cols / 2, rows / 2, Math.min(this.width / cols, this.height / rows));
+    const { left, right, top, bottom } = this.freeArea;
+    const scale = Math.min((right - left) / cols, (bottom - top) / rows);
+    // The middle of the free area need not be that of the screen.
+    this.centreOn(cols / 2 + (this.width - left - right) / 2 / scale, rows / 2 + (this.height - top - bottom) / 2 / scale, scale);
   }
 
   /** Centres on the tokens this seat controls, or shows the whole map. */
@@ -407,7 +410,7 @@ export class MapView {
     this.invalidate();
   }
 
-  /** Tells the directed camera where panels cover the map. */
+  /** Tells the camera where panels cover the map. */
   setCovered(covered: { left: number; right: number; top: number; bottom: number }) {
     this.covered = covered;
     this.invalidate();

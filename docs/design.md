@@ -405,6 +405,8 @@ Layers, bottom to top:
 
 The DM can also preview the player view. All three views are the same application with different panels and tools.
 
+Tools are icons in a bar at the left edge, and the options of the current tool are in a second bar beside it. Each panel is a bar of its own at the right edge, opened and closed separately with the icons there. If they do not all fit, they scroll sideways, so that part of the map always stays free. Bars are only as high as their contents. The selection panel hides while nothing is selected and returns with the next selection, unless the user has closed it. On screens up to 900 pixels wide, bars at the sides would leave too little of the map: they become rows at the top and bottom, and one panel is shown at a time.
+
 ## 8. Access control
 
 ### Invites
@@ -485,7 +487,7 @@ A token can have hit points with a maximum and temporary ones, AC, speed, Percep
 
 ### Prefabs
 
-A prefab is a token or object without a place, kept with the campaign to make copies of. The DM makes one in the prefab drawer or from something on the map, and drags it onto any scene.
+A prefab is a token or object without a place, kept with the campaign to make copies of. The DM makes one in the Prefabs panel or from something on the map, and drags it onto any scene.
 
 - It holds every field of the token or object and the light it carries. Made from a token on the map, it starts with full hit points.
 - A copy is an ordinary token or object. Later changes to the prefab do not reach it, nor the other way round. Copies of tokens are numbered: "Goblin", "Goblin 2".

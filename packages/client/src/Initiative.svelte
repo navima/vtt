@@ -31,7 +31,7 @@
   const tied = (i: number, by: 1 | -1) => entries[i + by]?.value === entries[i]!.value;
 </script>
 
-<div class="row"><h2 class="grow">Initiative</h2>{#if initiative.current}<span class="muted">Round {initiative.round}</span>{/if}</div>
+{#if initiative.current}<span class="muted">Round {initiative.round}</span>{/if}
 {#if hiddenTurn}<div class="turn row">DM's turn</div>{/if}
 <ol class="list">
   {#each entries as e, i (e.id)}
