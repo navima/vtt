@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { newId, type Point, type Wall } from '@vtt/shared';
+  import { TERRAIN, newId, type Point, type TerrainLevel, type Wall } from '@vtt/shared';
   import { onMount } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import Initiative from './Initiative.svelte';
@@ -37,6 +37,7 @@
     return {
       ready: game.ready, status: game.status, role: game.role, seatRole: game.seatRole, campaign: game.campaign, scene: game.scene,
       presence: game.presence, tool: view?.tool ?? 'select', measureShape: view?.measureShape ?? 'line', wallKind: view?.wallKind ?? 'wall', wallSnap: view?.wallSnap ?? true, fog: view?.dmFog ?? true, drawPermanent: view?.drawPermanent ?? false,
+      terrainLevel: view?.terrainLevel ?? 1, terrainArea: view?.terrainArea ?? false,
       extend: view?.extend ?? false, free: view?.free ?? false, directed: view?.directed ?? false, drawingWall: view?.drawingWall ?? false,
       selection: view ? [...view.selection] : [],
     };
@@ -155,7 +156,7 @@
       else view.cancel();
       return;
     }
-    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(s.role !== 'spectator' ? { x: 'erase' } : {}), ...(dm ? { p: 'ping', w: 'wall', t: 'token', o: 'object', l: 'light', a: 'note' } : {}) };
+    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(s.role !== 'spectator' ? { x: 'erase' } : {}), ...(dm ? { p: 'ping', w: 'wall', g: 'terrain', t: 'token', o: 'object', l: 'light', a: 'note' } : {}) };
     const tool = tools[k];
     if (tool && (tool !== 'draw' || s.role !== 'spectator')) return setTool(tool);
     if (k === 'f') return change((v) => v.fitScene());
@@ -172,6 +173,7 @@
     ['select', 'V', 'Move', 'Move and select. Shift-drag selects an area.'], ['draw', 'D', 'Draw', 'Draw for everyone to see. Drawings fade within 15 seconds, or stay if you choose Permanent.'],
     ['measure', 'R', 'Measure', 'Measure a distance, or the area of a circle, square or cone'],
     ['ping', 'P', 'Ping', 'Click a place, token, object or door to draw everyone\'s attention to it'], ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
+    ['terrain', 'G', 'Terrain', 'Mark difficult terrain. Distances over it also show the movement it takes. Esc during a drag cancels it.'],
     ['erase', 'X', 'Erase', 'Erase walls, doors, windows and permanent drawings. Click one or drag across several. One drag erases either walls or drawings, whichever it touches first. Esc during a drag keeps them.'],
     ['token', 'T', 'Token', 'Place a token'], ['object', 'O', 'Object', 'Place an object. It starts hidden.'], ['light', 'L', 'Light', 'Place a light'],
     ['note', 'A', 'Note', 'Write a note on the map, such as the DC of a lock. Only the DM sees it.'],
@@ -183,6 +185,9 @@
     ['cone', 'Cone', 'Drag from the tip in any direction'],
   ];
   const WALLS: [Wall['kind'], string][] = [['wall', 'Wall'], ['door', 'Door'], ['window', 'Window']];
+  const LEVELS: [TerrainLevel, string][] = [
+    [1, 'Each cell costs one cell more to enter'], [2, 'Each cell costs two cells more to enter'], [0, 'Remove difficult terrain'],
+  ];
   const door = $derived(menu?.hit?.kind === 'walls' ? s.scene.walls.get(menu.hit.id) : undefined);
   const lamp = $derived(menu?.hit?.kind === 'lights' ? s.scene.lights.get(menu.hit.id) : undefined);
   const menuTokens = $derived(menu ? s.selection.flatMap((id) => s.scene.tokens.get(id) ?? []) : []);
@@ -220,6 +225,13 @@
           <hr />
           {@render wallSnap()}
         {/if}
+      {/if}
+      {#if s.tool === 'terrain'}
+        <hr />
+        {#each LEVELS as [level, title]}<button aria-pressed={s.terrainLevel === level} {title} onclick={() => change((v) => (v.terrainLevel = level))}>{TERRAIN[level]}</button>{/each}
+        <hr />
+        <button aria-pressed={!s.terrainArea} title="Paint the cells you drag across" onclick={() => change((v) => (v.terrainArea = false))}>Brush</button>
+        <button aria-pressed={s.terrainArea} title="Fill the area from corner to corner" onclick={() => change((v) => (v.terrainArea = true))}>Area</button>
       {/if}
       <hr />
       <button title="Show the whole map (F)" onclick={() => change((v) => v.fitScene())}>Fit<kbd>F</kbd></button>

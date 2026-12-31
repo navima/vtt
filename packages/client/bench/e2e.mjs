@@ -344,6 +344,38 @@ try {
   await button(player, 'Line').click();
   await player.keyboard.press('v');
 
+  // Difficult terrain
+  const shown = (text) => view.labels.children.some((l) => l.visible && l.text === text);
+  const unit = await dm.evaluate(() => ` ${game.scene.grid.unit}`), feet = await dm.evaluate(() => game.scene.grid.distance);
+  await dm.keyboard.press('Escape');
+  await dm.keyboard.press('g');
+  await drag(dm, [7.5, 6.5], [8.5, 6.5]);
+  await until('players get terrain painted with the brush', player, () => String(game.scene.terrain) === '7,6,2,1' && view.terrain.visible);
+  await button(dm, 'Greater difficult').click();
+  await button(dm, 'Area').click();
+  await drag(dm, [9.5, 7.5], [8.5, 6.5]);
+  await until('and with an area, which replaces what was there', player, () => String(game.scene.terrain) === '7,6,1,1,8,6,2,2,8,7,2,2');
+  await shot(dm, 'e2e-9-terrain-dm');
+  await player.keyboard.press('r');
+  await player.mouse.move(...(await at(player, 6.5, 6.5)));
+  await player.mouse.down();
+  await player.mouse.move(...(await at(player, 9.5, 6.5)), { steps: 5 });
+  await until('a measurement shows distance and movement', player, shown, `${3 * feet}${unit} (${8 * feet}${unit} movement)`);
+  await until('for everyone', spectator, shown, `${3 * feet}${unit} (${8 * feet}${unit} movement)`);
+  await shot(player, 'e2e-9-terrain-player');
+  await player.mouse.up();
+  await player.keyboard.press('v');
+  check('players have no terrain tool', (await button(player, /^Terrain/).count()) === 0);
+  await button(dm, 'Normal').click();
+  await dm.mouse.move(...(await at(dm, 7.5, 6.5)));
+  await dm.mouse.down();
+  await dm.mouse.move(...(await at(dm, 9.5, 7.5)), { steps: 3 });
+  await dm.keyboard.press('Escape');
+  await dm.mouse.up();
+  check('Esc cancels painting', (await dm.evaluate(() => game.scene.terrain.length)) === 3);
+  await drag(dm, [7.5, 6.5], [9.5, 7.5]);
+  await until('terrain can be cleared', player, () => !game.scene.terrain.length && !view.terrain.visible);
+
   // DM preview of the player view
   await dm.keyboard.press('Escape');
   await button(dm, 'Player view').click();

@@ -35,7 +35,7 @@ export function unpackCampaign(c: WireCampaign): CampaignState {
 export function sceneChecksum(s: SceneState): number {
   const sort = <T extends { id: string }>(items: readonly T[]) => items.map((i) => Object.entries(i).sort(([a], [b]) => (a < b ? -1 : 1)));
   const w = packScene(s);
-  const text = JSON.stringify([w.id, w.name, w.cols, w.rows, w.ambient, w.ruleSet, w.arrival, w.map?.asset, w.grid.size, sort(w.walls), sort(w.tokens), sort(w.objects), sort(w.lights), sort(w.notes), sort(w.drawings)]);
+  const text = JSON.stringify([w.id, w.name, w.cols, w.rows, w.ambient, w.ruleSet, w.arrival, w.map?.asset, w.grid.size, sort(w.walls), sort(w.tokens), sort(w.objects), sort(w.lights), sort(w.notes), sort(w.drawings), w.terrain]);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
   return h >>> 0;

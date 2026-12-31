@@ -81,6 +81,11 @@ export interface Drawing {
   readonly points: readonly number[];
 }
 
+/** 0 = normal, 1 = difficult, 2 = greater difficult: what entering a cell costs in addition, in cells. */
+export type TerrainLevel = 0 | 1 | 2;
+/** Neighbouring cells of one row with the same level. Cells without a run are normal. */
+export type TerrainRun = readonly [x: number, y: number, width: number, level: TerrainLevel];
+
 export interface MapImage {
   /** Asset ID, or `demo` for a generated picture. */
   readonly asset: string;
@@ -116,6 +121,8 @@ export interface SceneState {
   readonly ambient: Level;
   /** null = inherit from the campaign */
   readonly ruleSet: RuleSet | null;
+  /** Row by row, without overlaps. */
+  readonly terrain: readonly TerrainRun[];
   readonly walls: ReadonlyMap<string, Wall>;
   readonly tokens: ReadonlyMap<string, Token>;
   readonly objects: ReadonlyMap<string, MapObject>;
@@ -148,6 +155,7 @@ export type SceneEdit =
   | { type: 'item.hidden'; kind: HideableKind; ids: readonly string[]; hidden: boolean }
   | { type: 'door.toggled'; id: string; open: boolean }
   | { type: 'light.toggled'; id: string; on: boolean }
+  | { type: 'terrain.painted'; level: TerrainLevel; runs: readonly (readonly [x: number, y: number, width: number])[] }
   | { type: 'scene.changed'; change: Partial<SceneSettings> }
   | { type: 'exploration.reset'; value: 0 | 255 };
 

@@ -1,5 +1,6 @@
 import { removeEntries } from './initiative.ts';
 import { mapOrigin } from './layout.ts';
+import { paintTerrain, resampleTerrain } from './terrain.ts';
 import type { CampaignEvent, CampaignState, SceneEvent, SceneState } from './types.ts';
 
 function replace<T>(map: ReadonlyMap<string, T>, id: string, change: (item: T) => T): ReadonlyMap<string, T> {
@@ -47,6 +48,8 @@ export function applyEvent(scene: SceneState, event: SceneEvent): SceneState {
       return { ...scene, walls: replace(scene.walls, event.id, (w) => (w.kind === 'door' ? { ...w, open: event.open } : w)) };
     case 'light.toggled':
       return { ...scene, lights: replace(scene.lights, event.id, (l) => ({ ...l, on: event.on })) };
+    case 'terrain.painted':
+      return { ...scene, terrain: paintTerrain(scene, event.runs, event.level) };
     case 'scene.changed':
       return { ...scene, ...event.change };
     case 'scene.layout':
@@ -80,6 +83,7 @@ function applyLayout(scene: SceneState, { map, grid, cols, rows }: Extract<Scene
     objects: place(scene.objects),
     lights: place(scene.lights),
     notes: place(scene.notes),
+    terrain: resampleTerrain(scene, next, samePicture),
     drawings: new Map([...scene.drawings].map(([id, d]) => [id, { ...d, points: d.points.map((v, i) => (i % 2 ? y(v) : x(v))) }])),
   };
 }

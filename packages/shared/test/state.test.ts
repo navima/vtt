@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_GRID, DEMO_SCENE, ExplorationTracker, MAX_DRAWING_POINTS, NO_INITIATIVE, advance, applyCampaignEvent, applyEvent, arrivalPlaces, copyScene, createTestScene,
   decodeExplored, encodeExplored, fromBase64, gridDistance, mapCells, packScene, random, removeEntries, reorderTie, saveEntry, sceneChecksum,
-  pathDistance, rulerLength, templateCells, segmentDistance, simplifyStroke, strokeDistance, templateEnd, toBase64, unpackScene, type CampaignState, type InitiativeEntry, type RuleSet, type Ruler, type SceneEvent,
+  paintTerrain, pathDistance, rulerLength, terrainCost, templateCells, segmentDistance, simplifyStroke, strokeDistance, templateEnd, toBase64, unpackScene, type CampaignState, type InitiativeEntry, type RuleSet, type Ruler, type SceneEvent,
 } from '../src/index';
 
 const demo = createTestScene(DEMO_SCENE);
@@ -131,6 +131,69 @@ describe('drawings', () => {
     const before = { ...demo, map, grid: DEFAULT_GRID, cols: 10, rows: 5, drawings: new Map([['d', { id: 'd', seat: 's', colour: 0, points: [2, 1, 4, 1] }]]) };
     const grid = { ...DEFAULT_GRID, size: 50, offsetX: 25 };
     expect(applyEvent(before, { type: 'scene.layout', map, grid, ...mapCells(map, grid) }).drawings.get('d')!.points).toEqual([4.5, 2, 8.5, 2]);
+  });
+});
+
+describe('terrain', () => {
+  const field = { ...demo, cols: 10, rows: 10, terrain: [] };
+  const swamp: SceneEvent = { type: 'terrain.painted', level: 1, runs: [[2, 0, 3], [2, 1, 3]] };
+  const muddy = applyEvent(field, swamp);
+
+  it('is painted over and cleared cell by cell', () => {
+    expect(muddy.terrain).toEqual([[2, 0, 3, 1], [2, 1, 3, 1]]);
+    const deeper = applyEvent(muddy, { type: 'terrain.painted', level: 2, runs: [[3, 0, 1]] });
+    expect(deeper.terrain).toEqual([[2, 0, 1, 1], [3, 0, 1, 2], [4, 0, 1, 1], [2, 1, 3, 1]]);
+    expect(applyEvent(deeper, swamp).terrain).toEqual(muddy.terrain);
+    expect(applyEvent(deeper, { type: 'terrain.painted', level: 0, runs: [[0, 0, 10], [0, 1, 10]] }).terrain).toEqual([]);
+    // Only cells on the map
+    expect(paintTerrain(field, [[8, 9, 50], [10, 0, 1], [0, 10, 1]], 1)).toEqual([[8, 9, 2, 1]]);
+  });
+
+  it('costs more for each cell entered, but not for the one left', () => {
+    expect(terrainCost(muddy, [[0.5, 0.5], [6.5, 0.5]])).toBe(3);
+    expect(terrainCost(muddy, [[4.5, 0.5], [6.5, 0.5]])).toBe(0);
+    expect(terrainCost(muddy, [[6.5, 0.5], [4.5, 0.5]])).toBe(1);
+    expect(terrainCost(muddy, [[3.5, 0.5]])).toBe(0);
+    // Corners count once, and going back counts again.
+    expect(terrainCost(muddy, [[1.5, 0.5], [2.5, 0.5], [2.5, 1.5], [1.5, 1.5], [2.5, 1.5]])).toBe(3);
+    const deep = applyEvent(field, { ...swamp, level: 2 });
+    expect(terrainCost(deep, [[0.5, 0.5], [6.5, 0.5]])).toBe(6);
+    // The extra does not grow on diagonals.
+    expect(terrainCost(deep, [[1.5, 0.5], [2.5, 1.5]])).toBe(2);
+  });
+
+  it('counts the worst cell under a large token, and one for a small token', () => {
+    expect(terrainCost(muddy, [[3, 5], [3, 2]], 2)).toBe(1);
+    expect(terrainCost(muddy, [[3.5, 5.5], [3.5, 2.5]], 1)).toBe(0);
+    expect(terrainCost(muddy, [[3.5, 5.5], [3.5, 2.5]], 3)).toBe(1);
+    expect(terrainCost(muddy, [[0.5, 0.5], [6.5, 0.5]], 0.5)).toBe(3);
+  });
+
+  it('counts without snapping as often as the distance does', () => {
+    const everywhere = { ...field, terrain: paintTerrain(field, Array.from({ length: 10 }, (_, y) => [0, y, 10] as const), 1) };
+    const rnd = random(2);
+    for (let i = 0; i < 100; i++) {
+      const path = Array.from({ length: 6 }, () => [rnd() * 10, rnd() * 10] as const);
+      expect(terrainCost(everywhere, path)).toBe(pathDistance('dnd5e', path));
+    }
+  });
+
+  it('gives nothing away about cells that are not known', () => {
+    expect(terrainCost(muddy, [[0.5, 0.5], [6.5, 0.5]], 1, (x) => x === 3)).toBe(1);
+  });
+
+  it('stays at the same place on the picture when the grid is adjusted', () => {
+    const map = { asset: 'x', width: 1000, height: 500, levels: 1 };
+    const before = { ...muddy, map, grid: DEFAULT_GRID, cols: 10, rows: 5 };
+    const layout = (grid: typeof DEFAULT_GRID) => applyEvent(before, { type: 'scene.layout', map, grid, ...mapCells(map, grid) }).terrain;
+    expect(layout({ ...DEFAULT_GRID, size: 50 })).toEqual([0, 1, 2, 3].map((y) => [4, y, 6, 1]));
+    expect(layout({ ...DEFAULT_GRID, offsetX: 1 })).toEqual([[3, 0, 3, 1], [3, 1, 3, 1]]);
+    // A smaller map keeps what is left of it.
+    expect(applyEvent({ ...muddy, map: null }, { type: 'scene.layout', map: null, grid: DEFAULT_GRID, cols: 4, rows: 1 }).terrain).toEqual([[2, 0, 2, 1]]);
+  });
+
+  it('is part of the checksum', () => {
+    expect(sceneChecksum(muddy)).not.toBe(sceneChecksum(field));
   });
 });
 

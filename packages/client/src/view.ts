@@ -1,15 +1,15 @@
 import {
-  MAX_CORNERS, newId, segmentDistance, simplifyStroke, strokeDistance, pathBlocked, pathDistance, rulerLength, rulerRoute, templateCells, templateEnd, templateOutline, type Drawing, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Template, type Token, type Wall,
+  MAX_CELLS, MAX_CORNERS, newId, segmentDistance, simplifyStroke, strokeDistance, pathBlocked, pathDistance, rulerLength, rulerRoute, templateCells, templateEnd, templateOutline, terrainCost, terrainGrid, type Drawing, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Template, type TerrainLevel, type Token, type Wall,
 } from '@vtt/shared';
-import { ColorMatrixFilter, Container, Graphics, Sprite, Text, type Texture, type WebGLRenderer } from 'pixi.js';
+import { BufferImageSource, ColorMatrixFilter, Container, Graphics, Sprite, Text, type Texture, type WebGLRenderer } from 'pixi.js';
 import { Pictures } from './art';
 import { FogRenderer } from './fog';
 import type { Game, GameChange } from './game';
 import { GpuTimer, type Perf } from './perf';
-import { gridShader, positionMesh, quad, setPositions } from './shaders';
+import { gridShader, positionMesh, quad, setPositions, terrainShader } from './shaders';
 import { TileLayer, type Viewport } from './tiles';
 
-export type Tool = 'select' | 'draw' | 'measure' | 'ping' | 'wall' | 'erase' | 'token' | 'object' | 'light' | 'note' | 'arrival';
+export type Tool = 'select' | 'draw' | 'measure' | 'ping' | 'wall' | 'terrain' | 'erase' | 'token' | 'object' | 'light' | 'note' | 'arrival';
 /** Tools that put one thing on the map per click. */
 export type Placeable = Extract<Tool, 'token' | 'object' | 'light' | 'note' | 'arrival'>;
 
@@ -58,12 +58,16 @@ type Drag =
    * What is touched first decides which of the two, so that erasing a drawing spares the walls below it.
    */
   | { kind: 'erase'; at: Point; reach: number; of: 'walls' | 'drawings' | null; ids: Set<string> }
+  /** Cells painted so far, as y * MAX_CELLS + x. Null when the drag spans an area from one corner to the other. */
+  | { kind: 'terrain'; level: TerrainLevel; from: Point; to: Point; cells: Set<number> | null }
   | { kind: 'measure'; ruler: Ruler }
   | { kind: 'box'; from: Point; to: Point };
 
 /** A length to show on the map. */
 interface Distance {
   cells: number;
+  /** What terrain on the way adds to the movement. */
+  terrain: number;
   at: Point;
 }
 
@@ -128,6 +132,8 @@ const DIRECTED_ZOOM_IN = 0.85;
 const PARTY_CELLS = 18;
 /** Time constant of its movement. */
 const DIRECTED_EASE_MS = 250;
+/** While painting terrain: for normal, difficult and greater difficult. Like those in the shader. */
+const TERRAIN_COLOURS = [0xffffff, 0xf2b840, 0xf25933] as const;
 const HIDDEN_TINT = 0xd9a6ff;
 /** Height of the DM's notes: in cells, and at least this many CSS pixels, so that they can be read from further away. */
 const NOTE_CELLS = 0.35;
@@ -148,6 +154,10 @@ export class MapView {
   wallKind: Wall['kind'] = 'wall';
   /** Whether the wall tool snaps. Separate from `free`, so that tokens keep snapping. */
   wallSnap = true;
+  /** What the terrain tool paints. */
+  terrainLevel: TerrainLevel = 1;
+  /** Whether it fills the area between two corners, instead of the cells the pointer touches. */
+  terrainArea = false;
   /** DM only: draw lighting and fog as a translucent overlay. */
   dmFog = true;
   /** The camera keeps the tokens that players can see on the screen, until someone moves it by hand. */
@@ -173,6 +183,8 @@ export class MapView {
   private readonly sceneRoot = new Container();
   private readonly mapWorld = this.sceneRoot.addChild(new Container());
   private readonly grid = positionMesh(gridShader());
+  private terrainTexture = new BufferImageSource({ resource: new Uint8Array(4), width: 1, height: 1 });
+  private readonly terrain = positionMesh(terrainShader(this.terrainTexture));
   private readonly objects = new Container();
   private readonly doors = new Graphics();
   private readonly screenRoot = new Container();
@@ -236,6 +248,7 @@ export class MapView {
   private drawnWalls: unknown = null;
   private drawnRole: unknown = null;
   private drawnDrawings: unknown = null;
+  private drawnTerrain: unknown = null;
   private drawnLines: readonly Wall[] = [];
   private lastFrame = 0;
   private frameNumber = 0;
@@ -245,7 +258,7 @@ export class MapView {
     this.gpu = new GpuTimer(renderer.gl as WebGL2RenderingContext, perf);
     this.tiles = new TileLayer(() => this.invalidate());
     this.art = new Pictures(() => { this.stateDirty = this.mapDirty = true; this.invalidate(); });
-    this.mapWorld.addChild(this.tiles.container, this.grid, this.objects, this.doors);
+    this.mapWorld.addChild(this.tiles.container, this.terrain, this.grid, this.objects, this.doors);
     const desaturate = new ColorMatrixFilter();
     desaturate.desaturate();
     this.greyTokens.filters = [desaturate];
@@ -745,6 +758,12 @@ export class MapView {
       this.grid.visible = !scene.grid.hidden;
       this.mapDirty = true;
     }
+    // Its cells also change when the map only grows, and then the runs stay the same.
+    const cells = terrainGrid(scene);
+    if (this.drawnTerrain !== cells) {
+      this.drawnTerrain = cells;
+      this.drawTerrain(cells);
+    }
     this.fog.setVision(game.vision);
 
     this.syncSprites(this.objectSprites, scene.objects.values(), (o, s) => {
@@ -842,6 +861,22 @@ export class MapView {
     }
   }
 
+  private drawTerrain(cells: Uint8Array) {
+    const { cols, rows, terrain } = this.game.scene;
+    this.mapDirty = true;
+    this.terrain.visible = terrain.length > 0;
+    if (!terrain.length) return;
+    setPositions(this.terrain, quad(cols, rows));
+    // WebGL expects each row to begin at a multiple of four bytes.
+    const width = Math.ceil(cols / 4) * 4;
+    const data = new Uint8Array(width * rows);
+    for (let y = 0; y < rows; y++) data.set(cells.subarray(y * cols, (y + 1) * cols), y * width);
+    const old = this.terrainTexture;
+    this.terrainTexture = new BufferImageSource({ resource: data, width, height: rows, format: 'r8unorm', alphaMode: 'no-premultiply-alpha', scaleMode: 'nearest' });
+    this.terrain.shader!.resources.uTerrain = this.terrainTexture;
+    old.destroy();
+  }
+
   private drawWalls(walls: Iterable<Wall>, dm: boolean) {
     const { doors, dmWalls } = this;
     const lines: Wall[] = [];
@@ -912,11 +947,11 @@ export class MapView {
     const rulers: Ruler[] = [...game.rulers.values()];
     if (drag?.kind === 'measure') rulers.push(drag.ruler);
     for (const ruler of rulers) this.drawRuler(ruler);
-    const distances: Distance[] = rulers.map((r) => ({ cells: rulerLength(game.rules, r), at: r[1] }));
+    const distances: Distance[] = rulers.map((r) => ({ cells: rulerLength(game.rules, r), terrain: this.terrainOn(rulerRoute(r)), at: r[1] }));
     if (drag?.kind === 'token') {
       const blocked = game.role !== 'dm' && !this.legalPath(drag);
       const route = straightRoute(drag);
-      distances.push({ cells: pathDistance(game.rules, route), at: [drag.x, drag.y] });
+      distances.push({ cells: pathDistance(game.rules, route), terrain: this.terrainOn(route, scene.tokens.get(drag.id)?.size), at: [drag.x, drag.y] });
       this.drawRoute(route, 0.06, blocked ? 0xff5a5a : 0x9fd8ff);
     } else if (drag?.kind === 'box') {
       const [x1, y1] = drag.from, [x2, y2] = drag.to;
@@ -929,6 +964,11 @@ export class MapView {
         else if (line) trace(overlay, line.points);
       }
       overlay.stroke({ width: 0.26, color: 0xff3030, alpha: 0.8, cap: 'round', join: 'round' });
+    }
+    if (drag?.kind === 'terrain') {
+      const runs = this.paintedRuns(drag);
+      for (const [x, y, width] of runs) overlay.rect(x, y, width, 1);
+      if (runs.length) overlay.fill({ color: TERRAIN_COLOURS[drag.level], alpha: 0.45 });
     }
     this.drawDistances(distances);
     if (this.chain) {
@@ -998,6 +1038,12 @@ export class MapView {
     if (route) this.drawRoute(route, 0.08, 0xffe08a);
   }
 
+  /** What terrain adds to a route. Players are not told about places they have not explored. */
+  private terrainOn(route: readonly Point[] | null, size = 1): number {
+    const { scene, role, exploration } = this.game;
+    return route ? terrainCost(scene, route, size, (x, y) => role === 'dm' || exploration.isExplored(x + 0.5, y + 0.5)) : 0;
+  }
+
   /** Straight segments with a dot at each corner. */
   private drawRoute(route: readonly Point[], width: number, color: number) {
     const { overlay } = this;
@@ -1019,7 +1065,9 @@ export class MapView {
       const shown = distances[i];
       label.visible = !!shown;
       if (!shown) return;
-      label.text = `${Math.round(shown.cells * distance * 100) / 100} ${unit}`;
+      const length = (cells: number) => `${Math.round(cells * distance * 100) / 100} ${unit}`;
+      // Both, because ranges and jumps do not care about the ground.
+      label.text = length(shown.cells) + (shown.terrain ? ` (${length(shown.cells + shown.terrain)} movement)` : '');
       label.scale.set((devicePixelRatio * 0.6) / this.camera.scale);
       // The own measurement comes last.
       const own = i === distances.length - 1 && (drag?.kind === 'measure' || drag?.kind === 'token');
@@ -1325,6 +1373,12 @@ export class MapView {
         this.eraseTo(this.drag, at);
         return;
       }
+      case 'terrain': {
+        if (!dm) break;
+        this.drag = { kind: 'terrain', level: this.terrainLevel, from: at, to: at, cells: this.terrainArea ? null : new Set() };
+        this.paintTo(this.drag, at);
+        return;
+      }
       case 'token':
       case 'object':
       case 'light':
@@ -1390,6 +1444,8 @@ export class MapView {
         return;
       case 'erase':
         return this.eraseTo(d, at);
+      case 'terrain':
+        return this.paintTo(d, at);
       case 'measure': {
         const [from, [x, y], shape] = d.ruler;
         const free = this.unsnapped(e);
@@ -1462,6 +1518,11 @@ export class MapView {
         const ids = [...d.ids].filter((id) => this.game.scene[of].has(id));
         if (of === 'drawings') this.game.removeDrawings(ids);
         else if (ids.length) this.game.edit({ type: 'items.removed', kind: 'walls', ids });
+        return;
+      }
+      case 'terrain': {
+        const runs = this.paintedRuns(d);
+        if (runs.length) this.game.edit({ type: 'terrain.painted', level: d.level, runs });
         return;
       }
       case 'measure':
@@ -1570,6 +1631,37 @@ export class MapView {
     if (Math.hypot(x2 - x1, y2 - y1) < 0.05) return this.endWall();
     this.game.edit({ type: 'items.added', kind: 'walls', items: [{ id: newId(), x1, y1, x2, y2, kind: this.wallKind, open: false, hidden: false }] });
     this.chain = { from: to, to };
+  }
+
+  /** Adds the cells between the last place of the brush and this one. */
+  private paintTo(d: Extract<Drag, { kind: 'terrain' }>, [x, y]: Point) {
+    const { cols, rows } = this.game.scene;
+    const [x0, y0] = d.to;
+    d.to = [x, y];
+    if (!d.cells) return;
+    const steps = Math.max(1, Math.ceil(Math.hypot(x - x0, y - y0) / 0.2));
+    for (let i = 0; i <= steps; i++) {
+      const cx = Math.floor(x0 + ((x - x0) * i) / steps), cy = Math.floor(y0 + ((y - y0) * i) / steps);
+      if (cx >= 0 && cy >= 0 && cx < cols && cy < rows) d.cells.add(cy * MAX_CELLS + cx);
+    }
+  }
+
+  /** The cells on the map that this drag covers, row by row. */
+  private paintedRuns({ from, to, cells }: Extract<Drag, { kind: 'terrain' }>): [x: number, y: number, width: number][] {
+    const { cols, rows } = this.game.scene;
+    const runs: [number, number, number][] = [];
+    if (!cells) {
+      const x1 = Math.max(0, Math.floor(Math.min(from[0], to[0]))), x2 = Math.min(cols, Math.floor(Math.max(from[0], to[0])) + 1);
+      const y1 = Math.max(0, Math.floor(Math.min(from[1], to[1]))), y2 = Math.min(rows, Math.floor(Math.max(from[1], to[1])) + 1);
+      if (x1 < x2) for (let y = y1; y < y2; y++) runs.push([x1, y, x2 - x1]);
+      return runs;
+    }
+    for (const c of [...cells].sort((a, b) => a - b)) {
+      const x = c % MAX_CELLS, y = Math.floor(c / MAX_CELLS), last = runs.at(-1);
+      if (last && last[1] === y && last[0] + last[2] === x) last[2]++;
+      else runs.push([x, y, 1]);
+    }
+    return runs;
   }
 
   /** Marks the walls or drawings between the last place of the eraser and this one. Only the closest at each step, to spare those next to it. */

@@ -270,6 +270,23 @@ describe('permissions', () => {
     await expect(alice.command({ type: 'drawing.add', scene: id!, id: 'x', points: [1, 1, 2, 2] })).rejects.toThrow('scene has changed');
   });
 
+  it('keeps terrain, which only the DM can paint', async () => {
+    const { dm, alice, spectator } = await party();
+    const scene = dm.scene.id;
+    const paint = (c: TestClient, level: any, runs: any) => c.command({ type: 'scene.edit', scene, events: [{ type: 'terrain.painted', level, runs }] });
+    await expect(paint(alice, 1, [[1, 1, 3]])).rejects.toThrow('Only the DM');
+    await paint(dm, 1, [[1, 1, 3]]);
+    await paint(dm, 2, [[2, 1, 1]]);
+    const terrain = [[1, 1, 1, 1], [2, 1, 1, 2], [3, 1, 1, 1]];
+    await spectator.sync();
+    expect(spectator.scene.terrain).toEqual(terrain);
+    expect(store.loadScene(scene)!.scene.terrain).toEqual(terrain);
+    for (const [level, runs] of [[3, [[1, 1, 1]]], [1, [[-1, 1, 1]]], [1, [[1, 1, 0]]], [1, [[1.5, 1, 1]]]]) await expect(paint(dm, level, runs)).rejects.toThrow('not valid');
+    // Other changes to the scene leave it alone, and are stored too.
+    await dm.command({ type: 'scene.edit', scene, events: [{ type: 'scene.changed', change: { ambient: 1 } }] });
+    expect(store.loadScene(scene)!.scene).toMatchObject({ ambient: 1, terrain });
+  });
+
   it('shows measurements to the others on the scene until they end', async () => {
     const { dm, alice, bob, spectator } = await party();
     const measure = async (c: TestClient, ruler: unknown = [[1.5, 1.5], [4.5, 1.5]]) => { c.raw({ t: 'measure', ruler }); await c.sync(); };

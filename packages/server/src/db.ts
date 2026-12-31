@@ -145,13 +145,16 @@ export class Store {
     for (const i of this.db.prepare('SELECT kind, id, data FROM item WHERE scene = ? ORDER BY rowid').all(id) as { kind: ItemKind; id: string; data: string }[]) {
       items[i.kind].set(i.id, JSON.parse(i.data));
     }
-    return { scene: { ...JSON.parse(row.data), ...items }, explored: row.explored };
+    return { scene: { terrain: [], ...JSON.parse(row.data), ...items }, explored: row.explored };
   }
 
   /** Writes only what differs from `before`, found by identity. */
   saveScene(campaign: string, scene: SceneState, before?: SceneState) {
     const { walls, tokens, objects, lights, notes, drawings, ...rest } = scene;
-    this.db.prepare('INSERT INTO scene (id, campaign, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data').run(scene.id, campaign, JSON.stringify(rest));
+    // Most changes are to items, and terrain can make the rest large.
+    if (!before || Object.entries(rest).some(([key, value]) => before[key as keyof SceneState] !== value)) {
+      this.db.prepare('INSERT INTO scene (id, campaign, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data').run(scene.id, campaign, JSON.stringify(rest));
+    }
     const put = this.db.prepare('INSERT INTO item VALUES (?, ?, ?, ?) ON CONFLICT (scene, kind, id) DO UPDATE SET data = excluded.data');
     const remove = this.db.prepare('DELETE FROM item WHERE scene = ? AND kind = ? AND id = ?');
     for (const [kind, now] of Object.entries({ walls, tokens, objects, lights, notes, drawings })) {

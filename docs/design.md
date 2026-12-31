@@ -358,13 +358,14 @@ The DM can reset exploration or reveal a whole scene. There is no manual fog bru
 Layers, bottom to top:
 
 1. Map tiles
-2. Grid
-3. Objects and door markers
-4. Lighting and fog
-5. Permanent drawings
-6. Tokens
-7. Walls, light sources, hidden items and notes (DM only)
-8. Annotations, selection and measurement
+2. Difficult terrain
+3. Grid
+4. Objects and door markers
+5. Lighting and fog
+6. Permanent drawings
+7. Tokens
+8. Walls, light sources, hidden items and notes (DM only)
+9. Annotations, selection and measurement
 
 - **Map tiles.** An 8192 × 8192 image takes 256 MB as an uncompressed texture, so maps are not loaded whole. On upload, the server cuts them into 512 px WebP tiles at several zoom levels. The client loads what the viewport needs and evicts the least recently used tiles.
 - **Lighting and fog.** The light and vision masks (section 6) are drawn at half the screen resolution, and only when vision, lighting or the camera changes. One final shader pass combines the vision mask with the explored bitmap and softens the edges. Panning redraws the masks on the GPU but recomputes no polygons. Tokens are drawn above the fog, dimmed or greyed as a whole, so that they are never cut at its edge.
@@ -502,6 +503,17 @@ A measurement is a line with its length, shown while the pointer is held down. O
 - Template sizes are straight distances. Only the line counts diagonals as the rule set does.
 - Anyone can measure, but measurements by spectators and muted players stay on their own screen.
 
+### Difficult terrain
+
+The DM paints cells as difficult or greater difficult terrain, with a brush or as an area from corner to corner. Painting over a cell replaces its level, and "Normal" clears it.
+
+- Entering a cell costs one cell more in difficult terrain and two more in greater difficult terrain. The extra is the same on diagonals, and leaving costs nothing. This holds for both rule sets, although only Pathfinder 2e has greater difficult terrain.
+- A token larger than one cell pays for the worst cell it stands on after each step.
+- Dragging a token or measuring a line shows the distance and, if terrain adds to it, the movement needed in brackets. Both matter, because ranges ignore terrain. Templates ignore it too.
+- Nothing limits moves, since the program does not know how fast a creature is.
+- Everyone sees terrain, below the fog. In the player view, cells that are not explored add nothing to a distance, which would give them away.
+- It is part of the scene, not a set of items: runs of cells per row, at most 20,000. One event (`terrain.painted`) changes any number of cells. When the grid is adjusted, each new cell takes the level found at its middle, so it is best to set the grid first.
+
 ### Pings
 
 The DM can ping a place, token, object or door to draw everyone's attention to it, with the ping tool or the right-click menu.
@@ -602,6 +614,7 @@ M1 comes first because line of sight with lighting on weak hardware is the main 
 | Revealed objects stay visible in explored areas | Hide them when out of sight | Objects behave like part of the map; tokens do not |
 | One initiative tracker per campaign | One per map | Turn order carries over when the map changes |
 | Players only move granted tokens and annotate | Players open doors, carry out turns or switch lights | The DM handles every world interaction |
+| Terrain shows what a move costs | Enforce it | The DM polices movement, as with turns |
 | Walls stop player moves, not DM moves | No movement blocking | Moves are checked against walls on the server |
 | Movement is not tied to turns | Only the current entry may move | The DM polices turn order |
 | No fog brush, only reset and reveal all | Manual painting | Fog always follows vision |

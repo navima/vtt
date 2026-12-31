@@ -86,6 +86,34 @@ void main() {
   finalColor = vec4(0.0, 0.0, 0.0, line * uStrength);
 }`);
 
+/** Hatching that shows on any map: single for difficult terrain, crossed for greater difficult terrain. The texture has one texel per cell. */
+const terrainProgram = program('terrain', `
+uniform sampler2D uTerrain;
+int levelAt(ivec2 c) {
+  if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, textureSize(uTerrain, 0)))) return 0;
+  return int(texelFetch(uTerrain, c, 0).r * 255.0 + 0.5);
+}
+float hatch(float v) {
+  float px = fwidth(v);
+  float line = 1.0 - smoothstep(0.09 - px * 0.5, 0.09 + px * 0.5, abs(fract(v) - 0.5));
+  // Seen from far away, lines would only flicker.
+  return mix(line, 0.18, smoothstep(0.25, 0.6, px));
+}
+void main() {
+  // Before any branch, because derivatives are undefined inside.
+  float down = hatch((vPos.x + vPos.y) * 2.0), up = hatch((vPos.x - vPos.y) * 2.0);
+  vec2 px = fwidth(vPos);
+  ivec2 cell = ivec2(floor(vPos));
+  int level = levelAt(cell);
+  if (level == 0) discard;
+  vec2 f = fract(vPos), edge = max(px * 1.5, 0.05);
+  bool border = (f.x < edge.x && levelAt(cell - ivec2(1, 0)) != level) || (f.x > 1.0 - edge.x && levelAt(cell + ivec2(1, 0)) != level)
+    || (f.y < edge.y && levelAt(cell - ivec2(0, 1)) != level) || (f.y > 1.0 - edge.y && levelAt(cell + ivec2(0, 1)) != level);
+  float line = border ? 1.0 : level == 2 ? max(down, up) : down;
+  float alpha = mix(0.16, 0.6, line);
+  finalColor = vec4((level == 2 ? vec3(0.95, 0.35, 0.2) : vec3(0.95, 0.72, 0.25)) * alpha, alpha);
+}`);
+
 const vec2 = () => ({ value: new Float32Array(2), type: 'vec2<f32>' as const });
 const vec3 = () => ({ value: new Float32Array(3), type: 'vec3<f32>' as const });
 const f32 = (value: number) => ({ value, type: 'f32' as const });
@@ -125,6 +153,8 @@ export const compositeShader = (scene: TextureSource, vision: TextureSource, exp
   });
 
 export const gridShader = () => new Shader({ glProgram: gridProgram, resources: { grid: { uStrength: f32(0.35) } } });
+
+export const terrainShader = (terrain: TextureSource) => new Shader({ glProgram: terrainProgram, resources: { uTerrain: terrain } });
 
 /** Levels 0, 1, 2 as mask values. */
 export const senseUniform = (t: SenseTable = RULES.dnd5e.normal) => new Float32Array(t.map((l) => l / 2));

@@ -62,6 +62,7 @@ async function prepare(h: Host) {
   await dm.command({ type: 'token.grant', token: token.id, seats: [seat.id] });
   await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: [{ type: 'item.changed', kind: 'tokens', id: token.id, change: { image: image.id } }] });
   await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: [{ type: 'items.added', kind: 'notes', items: [{ id: 'n1', x: 3.2, y: 4.7, text: 'Lock: DC 15' }] }] });
+  await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: [{ type: 'terrain.painted', level: 2, runs: [[3, 4, 5]] }] });
   const artist = await enter(h, alice);
   await artist.command({ type: 'drawing.add', scene: dm.scene.id, id: 'd1', points: [1, 1, 2, 2] });
   await dm.sync();
@@ -115,6 +116,7 @@ it('brings a campaign to the same and to another server', async () => {
     const content = (c: TestClient) => ({ ...packScene(c.scene), id: '', drawings: [...c.scene.drawings.values()].map((d) => ({ ...d, seat: c.campaign.seats.get(d.seat)?.name })) });
     expect(content(copy)).toEqual(content(dm));
     expect(content(copy).drawings).toMatchObject([{ id: 'd1', seat: 'Alice' }]);
+    expect(copy.scene.terrain).toEqual([[3, 4, 5, 2]]);
     expect(Buffer.compare(copy.tracker.exploration.data, dm.tracker.exploration.data)).toBe(0);
     expect(h.store.assets(campaign)).toEqual(from.store.assets(session.campaign));
 
@@ -131,14 +133,14 @@ it('brings a campaign to the same and to another server', async () => {
   expect(readdirSync(path(other.directory, 'tmp'))).toEqual([]);
 });
 
-it('reads files from before there were notes and drawings', async () => {
+it('reads files from before there were notes, drawings and terrain', async () => {
   const h = await host();
   const { session } = await prepare(h);
   const files = await unzip(Buffer.from(await (await exported(h, session)).arrayBuffer()));
   for (const [name, content] of files) {
     if (!name.endsWith('.json')) continue;
     const json = JSON.parse(String(content));
-    if (json.scene) { delete json.scene.notes; delete json.scene.drawings; }
+    if (json.scene) { delete json.scene.notes; delete json.scene.drawings; delete json.scene.terrain; }
     else json.version = 1;
     files.set(name, Buffer.from(JSON.stringify(json)));
   }
@@ -146,7 +148,7 @@ it('reads files from before there were notes and drawings', async () => {
   expect(r.status).toBe(200);
   const { campaign } = (await r.json()) as { campaign: string };
   const { scene } = h.store.loadScene(h.store.loadCampaign(campaign)!.activeScene)!;
-  expect([scene.notes.size, scene.drawings.size]).toEqual([0, 0]);
+  expect([scene.notes.size, scene.drawings.size, scene.terrain.length]).toEqual([0, 0, 0]);
 });
 
 it('is for DMs only', async () => {
@@ -178,7 +180,7 @@ it('refuses damaged and manipulated files without leaving anything behind', asyn
     'not a zip': Buffer.from('hello'),
     truncated: file.subarray(0, file.length / 2),
     'other zip': await zip(new Map([['readme.txt', Buffer.from('hi')]])),
-    'newer version': await zip(manifest((m) => (m.version = 4))),
+    'newer version': await zip(manifest((m) => (m.version = 5))),
     'image path': await zip(manifest((m) => (m.assets[0].id = '../../evil'))),
     'no DM': await zip(manifest((m) => (m.campaign.seats = m.campaign.seats.filter((s: any) => s.role !== 'dm')))),
     'missing map': await zip(manifest((m) => (m.assets = m.assets.filter((a: any) => a.kind !== 'map')))),

@@ -79,7 +79,8 @@ In the DM's "Scenes" panel, under "Campaign", **Export** saves the campaign as a
 4. Place **tokens** (T). For each character, turn on "Party member", set its senses and choose who may move it.
 5. Place **lights** (L) and **objects** (O). Objects start hidden; press H to reveal them.
 6. Write **notes** (A) on the map, such as the DC of a lock or trap. Players never see them. Drag a note to move it, click it to change the text.
-7. Press **Activate** to take everyone there. Party tokens can come along to the arrival point.
+7. Mark difficult **terrain** (G) with the brush, or as an area from corner to corner. Players see it where they have explored.
+8. Press **Activate** to take everyone there. Party tokens can come along to the arrival point.
 
 Players do not see what you do on a scene that is not active. "Player view" shows you what they see.
 
@@ -91,6 +92,7 @@ Hidden things are hidden on screen only. A player who inspects the program in th
 |---|---|
 | Drag a token | Move it. Alt bypasses snapping |
 | Shift or right-click while dragging a token | Set a corner. The token moves in straight lines from corner to corner, and the distance is that of the whole route |
+| Drag or measure a line over difficult terrain | Shows the distance, and in brackets the movement it takes |
 | Shift or right-click while measuring a line | Set a corner. The distance is that of the whole line |
 | Drag the map, or right-drag anywhere | Pan |
 | Wheel, F | Zoom, show the whole map |
@@ -120,6 +122,7 @@ For the DM:
 | Right-click | Menu |
 | P | Ping: click a place, token, object or door to draw everyone's attention to it. Also in the right-click menu. Those who have it off the screen see an arrow pointing to it |
 | W, T, O, L, A | Wall, token, object, light, note |
+| G | Terrain: difficult costs one cell more to enter, greater difficult two. "Normal" removes it |
 | X | The eraser also removes walls, doors and windows. One drag erases either walls or drawings, whichever it touches first |
 | H, Delete | Hide or reveal, delete the selection |
 | M | Player movement on or off |
