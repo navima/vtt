@@ -137,7 +137,11 @@ export async function importCampaign(store: Store, assets: Assets, file: string)
     for (const { id } of wire.scenes) {
       const { scene, explored } = parse(sceneFileSchema, await archive.json(`scenes/${id}.json`));
       if (scene.map && scene.map.asset !== 'demo' && !maps.has(scene.map.asset)) throw new Rejection(INVALID);
-      scenes.push({ scene: unpackScene({ ...scene, id: sceneIds.get(id)! }), explored: explored === null ? null : Buffer.from(explored, 'base64') });
+      scenes.push({ scene: unpackScene({
+        ...scene, id: sceneIds.get(id)!,
+        // Whoever drew it may have been removed since.
+        drawings: scene.drawings.map((d) => ({ ...d, seat: seatIds.get(d.seat) ?? d.seat })),
+      }), explored: explored === null ? null : Buffer.from(explored, 'base64') });
     }
 
     // Look for all images before storing the first.

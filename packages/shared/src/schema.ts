@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { MAX_CELLS } from './layout.ts';
-import { MAX_CORNERS, MAX_NOTE, type ClientMessage, type Command, type UploadedImage, type WireCampaign, type WireScene } from './protocol.ts';
-import type { Grid, InitiativeEntry, Light, MapImage, MapObject, Note, SceneEdit, Seat, Token, Wall } from './types.ts';
+import { MAX_CORNERS, MAX_DRAWING_POINTS, MAX_NOTE, type ClientMessage, type Command, type UploadedImage, type WireCampaign, type WireScene } from './protocol.ts';
+import type { Drawing, Grid, InitiativeEntry, Light, MapImage, MapObject, Note, SceneEdit, Seat, Token, Wall } from './types.ts';
 
 /** Checks everything a client sends, and campaigns that are imported. Only the server needs this, so it is not part of the index. */
 
@@ -39,6 +39,12 @@ const light = z.strictObject({
 }) satisfies z.ZodType<Light>;
 /** Without visible text, a note could not be found again. */
 const note = z.strictObject({ id, x: place, y: place, text: z.string().max(MAX_NOTE).regex(/\S/) }) satisfies z.ZodType<Note>;
+/** Drawings may reach beyond the map, like walls. A single point would be invisible. */
+const strokePoint = z.number().min(-2 * MAX_CELLS).max(3 * MAX_CELLS);
+const even = (points: readonly number[]) => points.length % 2 === 0;
+const drawingPoints = z.array(strokePoint).min(4).max(2 * MAX_DRAWING_POINTS).refine(even).readonly();
+const colour = z.number().int().min(0).max(0xffffff);
+const drawing = z.strictObject({ id, seat: id, colour, points: drawingPoints }) satisfies z.ZodType<Drawing>;
 
 const added = <K extends string, T extends z.ZodType>(kind: K, item: T) =>
   z.strictObject({ type: z.literal('items.added'), kind: z.literal(kind), items: list(item, 5000) });
@@ -46,13 +52,14 @@ const changed = <K extends string, T extends z.ZodType>(kind: K, change: T) =>
   z.strictObject({ type: z.literal('item.changed'), kind: z.literal(kind), id, change });
 
 const edit = z.union([
-  added('walls', wall), added('tokens', token), added('objects', object), added('lights', light), added('notes', note),
+  added('walls', wall), added('tokens', token), added('objects', object), added('lights', light), added('notes', note), added('drawings', drawing),
   changed('walls', wall.omit({ id: true }).partial()),
   changed('tokens', token.omit({ id: true }).partial()),
   changed('objects', object.omit({ id: true }).partial()),
   changed('lights', light.omit({ id: true }).partial()),
   changed('notes', note.omit({ id: true }).partial()),
-  z.strictObject({ type: z.literal('items.removed'), kind: z.enum(['walls', 'tokens', 'objects', 'lights', 'notes']), ids: list(id, 5000) }),
+  changed('drawings', drawing.omit({ id: true }).partial()),
+  z.strictObject({ type: z.literal('items.removed'), kind: z.enum(['walls', 'tokens', 'objects', 'lights', 'notes', 'drawings']), ids: list(id, 5000) }),
   z.strictObject({ type: z.literal('item.hidden'), kind: z.enum(['walls', 'tokens', 'objects']), ids: list(id, 5000), hidden: z.boolean() }),
   z.strictObject({ type: z.literal('door.toggled'), id, open: z.boolean() }),
   z.strictObject({ type: z.literal('light.toggled'), id, on: z.boolean() }),
@@ -75,6 +82,8 @@ const cells = z.number().int().min(1).max(MAX_CELLS);
 export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('token.move'), scene: id, id, path: list(point, 1000) }),
   z.strictObject({ type: z.literal('token.rotate'), scene: id, id, rotation }),
+  z.strictObject({ type: z.literal('drawing.add'), scene: id, id, points: drawingPoints }),
+  z.strictObject({ type: z.literal('drawing.remove'), scene: id, ids: list(id, 5000) }),
   z.strictObject({ type: z.literal('scene.edit'), scene: id, events: list(edit, 1000) }),
   z.strictObject({ type: z.literal('scene.create'), name: title, from: z.union([z.literal('blank'), z.literal('demo'), z.strictObject({ asset })]) }),
   z.strictObject({ type: z.literal('scene.duplicate'), id }),
@@ -89,7 +98,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('seat.create'), name: title }),
   z.strictObject({
     type: z.literal('seat.change'), id,
-    change: z.strictObject({ name: title, colour: z.number().int().min(0).max(0xffffff), muted: z.boolean() }).partial(),
+    change: z.strictObject({ name: title, colour, muted: z.boolean() }).partial(),
   }),
   z.strictObject({ type: z.literal('seat.remove'), id }),
   z.strictObject({ type: z.literal('seat.invite'), id }),
@@ -108,7 +117,7 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
   z.strictObject({ t: z.literal('command'), id: seq, command: commandSchema }),
   z.strictObject({ t: z.literal('open'), scene: id }),
   z.strictObject({ t: z.literal('drag'), id, at: point.nullable() }),
-  z.strictObject({ t: z.literal('stroke'), id, points: list(z.number().min(-2 * MAX_CELLS).max(3 * MAX_CELLS), 1000), ended: z.boolean() }),
+  z.strictObject({ t: z.literal('stroke'), id, points: list(strokePoint, 1000), ended: z.boolean() }),
   z.strictObject({ t: z.literal('measure'), ruler: z.tuple([point, rulerEnd, z.union([z.enum(['circle', 'square', 'cone']), list(point, MAX_CORNERS)]).optional()]).readonly().nullable() }),
   z.strictObject({ t: z.literal('ping') }),
 ]) satisfies z.ZodType<ClientMessage>;
@@ -116,12 +125,12 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
 // ---- Exported campaigns ----
 
 /** The version goes up when older programs could no longer read the files. */
-export const CAMPAIGN_FORMAT = { format: 'vtt-campaign', version: 2 } as const;
+export const CAMPAIGN_FORMAT = { format: 'vtt-campaign', version: 3 } as const;
 
 export interface CampaignFile {
   format: typeof CAMPAIGN_FORMAT.format;
-  /** Version 1 had no notes. */
-  version: 1 | typeof CAMPAIGN_FORMAT.version;
+  /** Version 1 had no notes, version 2 no permanent drawings. */
+  version: 1 | 2 | typeof CAMPAIGN_FORMAT.version;
   campaign: WireCampaign;
   assets: readonly UploadedImage[];
 }
@@ -135,14 +144,15 @@ const pixels = z.number().int().min(1).max(16_000);
 const levels = z.number().int().min(1).max(8);
 const mapImage = z.strictObject({ asset: z.union([z.literal('demo'), asset]), width: pixels, height: pixels, levels }) satisfies z.ZodType<MapImage>;
 const seat = z.strictObject({
-  id, name: title, role: z.enum(['dm', 'player', 'spectator']), colour: z.number().int().min(0).max(0xffffff), muted: z.boolean(),
+  id, name: title, role: z.enum(['dm', 'player', 'spectator']), colour, muted: z.boolean(),
 }) satisfies z.ZodType<Seat>;
-/** Repeated grid changes can move the ends of walls further out than a client may place them. */
+/** Repeated grid changes can move walls and drawings further out than a client may place them. */
 const storedWall = wall.extend({ x1: z.number(), y1: z.number(), x2: z.number(), y2: z.number() });
+const storedDrawing = drawing.extend({ points: z.array(z.number()).min(4).max(2 * MAX_DRAWING_POINTS).refine(even).readonly() });
 
 export const campaignFileSchema = z.strictObject({
   format: z.literal(CAMPAIGN_FORMAT.format),
-  version: z.union([z.literal(1), z.literal(CAMPAIGN_FORMAT.version)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(CAMPAIGN_FORMAT.version)]),
   campaign: z.strictObject({
     // Names given on the command line can be longer than the 80 characters allowed elsewhere.
     id, name: z.string().trim().min(1), activeScene: id, nextScene: id.nullable(), ruleSet, playerMovement: z.boolean(),
@@ -159,7 +169,7 @@ export const sceneFileSchema = z.strictObject({
     id, name: title, cols: cells, rows: cells, map: mapImage.nullable(), grid, arrival: point, ambient: level, ruleSet: ruleSet.nullable(),
     // Bringing the party to a full scene can exceed the limits for adding items.
     walls: list(storedWall, 10_000), tokens: list(token, 10_000), objects: list(object, 10_000), lights: list(light, 10_000),
-    notes: list(note, 10_000).default([]),
+    notes: list(note, 10_000).default([]), drawings: list(storedDrawing, 10_000).default([]),
   }),
   explored: z.string().nullable(),
 }) satisfies z.ZodType<SceneFile>;

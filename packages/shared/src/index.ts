@@ -3,6 +3,7 @@ export * from './reducer.ts';
 export * from './rules.ts';
 export * from './initiative.ts';
 export * from './layout.ts';
+export * from './drawing.ts';
 export * from './protocol.ts';
 export * from './explored.ts';
 export * from './tracker.ts';

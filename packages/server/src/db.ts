@@ -150,11 +150,11 @@ export class Store {
 
   /** Writes only what differs from `before`, found by identity. */
   saveScene(campaign: string, scene: SceneState, before?: SceneState) {
-    const { walls, tokens, objects, lights, notes, ...rest } = scene;
+    const { walls, tokens, objects, lights, notes, drawings, ...rest } = scene;
     this.db.prepare('INSERT INTO scene (id, campaign, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data').run(scene.id, campaign, JSON.stringify(rest));
     const put = this.db.prepare('INSERT INTO item VALUES (?, ?, ?, ?) ON CONFLICT (scene, kind, id) DO UPDATE SET data = excluded.data');
     const remove = this.db.prepare('DELETE FROM item WHERE scene = ? AND kind = ? AND id = ?');
-    for (const [kind, now] of Object.entries({ walls, tokens, objects, lights, notes })) {
+    for (const [kind, now] of Object.entries({ walls, tokens, objects, lights, notes, drawings })) {
       const old = before?.[kind as ItemKind];
       if (old === now) continue;
       for (const [id, item] of now) if (old?.get(id) !== item) put.run(scene.id, kind, id, JSON.stringify(item));

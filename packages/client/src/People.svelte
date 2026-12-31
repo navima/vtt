@@ -34,6 +34,13 @@
     }
   }
 
+  function clearDrawings() {
+    const kept = [...game.scene.drawings.keys()];
+    if (kept.length && !confirm(`Delete all permanent drawings on "${game.scene.name}"?`)) return;
+    game.send({ type: 'strokes.clear' });
+    game.removeDrawings(kept);
+  }
+
   const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
   const change = (seat: Seat, change: Partial<Pick<Seat, 'name' | 'colour' | 'muted'>>) => game.send({ type: 'seat.change', id: seat.id, change });
 </script>
@@ -61,7 +68,7 @@
   <input class="grow" placeholder="Player name" maxlength="80" bind:value={name} aria-label="New player's name" /><button disabled={!name.trim()}>Invite player</button>
 </form>
 <p class="muted">Select a token to choose who may move it.</p>
-<button onclick={() => game.send({ type: 'strokes.clear' })}>Clear all drawings</button>
+<button title="Fading ones everywhere, and permanent ones on the scene you are looking at" onclick={clearDrawings}>Clear all drawings</button>
 
 {#if invite}<InviteLink {...invite} onclose={() => (invite = null)} />{/if}
 

@@ -80,6 +80,7 @@ function applyLayout(scene: SceneState, { map, grid, cols, rows }: Extract<Scene
     objects: place(scene.objects),
     lights: place(scene.lights),
     notes: place(scene.notes),
+    drawings: new Map([...scene.drawings].map(([id, d]) => [id, { ...d, points: d.points.map((v, i) => (i % 2 ? y(v) : x(v))) }])),
   };
 }
 

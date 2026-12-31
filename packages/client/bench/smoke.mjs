@@ -237,8 +237,10 @@ try {
   await drag([vx - 3, vy - 3], [vx + 3, vy - 1]);
   await shotNow('6-annotation');
   check('a player can draw', await page.evaluate(() => view.strokes.size === 1));
-  await page.waitForTimeout(5300);
-  check('drawings fade after 5 seconds', await page.evaluate(() => view.strokes.size === 0));
+  await page.waitForTimeout(7000);
+  check('drawings are still there after 7 seconds', await page.evaluate(() => view.strokes.size === 1));
+  await page.waitForTimeout(8300);
+  check('drawings fade after 15 seconds', await page.evaluate(() => view.strokes.size === 0));
   check('rendering stops when nothing changes', await page.evaluate(async () => {
     const before = view.frameNumber;
     await new Promise((r) => setTimeout(r, 300));

@@ -270,6 +270,37 @@ try {
   await drag(player, [6, 6], [9, 6]);
   await until('drawings appear for the others', spectator, () => view.strokes.size === 1 && [...view.strokes.values()][0].points.at(-2) > 8.9);
   await shot(dm, 'e2e-6-dm-encounter');
+
+  // Permanent drawings
+  const drawings = (n) => game.scene.drawings.size === n && view.drawings.size === n;
+  await button(player, 'Permanent').click();
+  await click(player, 7, 7);
+  await drag(player, [6, 7], [9, 7]);
+  for (const [name, p] of [['player', player], ['DM', dm], ['spectator', spectator]]) await until(`a permanent drawing stays for the ${name}`, p, drawings, 1);
+  check('and replaces the line drawn live', await spectator.evaluate(() => [...view.strokes.values()].every((s) => s.points[1] < 6.9 || Math.abs(s.points.at(-2) - s.points[0]) < 0.1)));
+  await dm.keyboard.press('d');
+  await button(dm, 'Permanent').click();
+  await drag(dm, [6, 8], [9, 8]);
+  await until('the DM draws one too', player, drawings, 2);
+  await shot(player, 'e2e-6-permanent');
+  await player.keyboard.press('x');
+  await drag(player, [7.5, 6.6], [7.5, 8.4]);
+  await until('players erase their own only', dm, () => game.scene.drawings.size === 1 && [...game.scene.drawings.values()][0].seat === game.seat);
+  await dm.keyboard.press('v');
+  await click(dm, 7.5, 8);
+  check('the DM selects a drawing', await dm.evaluate(() => view.selection.size === 1 && document.body.textContent.includes('By DM')));
+  await dm.keyboard.press('Delete');
+  await until('and deletes it', player, drawings, 0);
+  const wallsBefore = await dm.evaluate(() => game.scene.walls.size);
+  await dm.keyboard.press('d');
+  const [wx, wy] = await dm.evaluate(() => { const w = [...game.scene.walls.values()].find((w) => w.kind === 'wall'); return [(w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2]; });
+  await drag(dm, [wx - 0.8, wy - 0.8], [wx + 0.8, wy + 0.8]);
+  await until('a drawing can cross a wall', player, drawings, 1);
+  await dm.keyboard.press('x');
+  await drag(dm, [wx - 0.8, wy - 0.8], [wx + 0.8, wy + 0.8]);
+  await until('the DM erases it', player, drawings, 0);
+  check('without the wall below it', (await dm.evaluate(() => game.scene.walls.size)) === wallsBefore);
+  await dm.keyboard.press('v');
   await player.keyboard.press('v');
 
   // Measuring

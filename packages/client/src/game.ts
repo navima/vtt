@@ -1,6 +1,6 @@
 import {
   NO_INITIATIVE, TEST_SCENES, VisionEngine, applyCampaignEvent, applyEvent, canMoveToken, createTestScene, effectiveRuleSet, pathBlocked, perceivedToken,
-  type CampaignSettings, type CampaignState, type Level, type Perceived, type Point, type Role, type RuleSet, type Ruler, type SceneEdit, type SceneEvent,
+  type CampaignSettings, type CampaignState, type Drawing, type Level, type Perceived, type Point, type Role, type RuleSet, type Ruler, type SceneEdit, type SceneEvent,
   type SceneState, type Vision,
 } from '@vtt/shared';
 import { ExplorationClient } from './explorationClient';
@@ -62,6 +62,24 @@ export abstract class Game {
   abstract edit(...events: SceneEdit[]): void;
   protected abstract sendMove(id: string, path: readonly Point[]): void;
   protected abstract sendRotation(id: string, rotation: number): void;
+  /** Keeps a drawing on the map. Its points come from simplifyStroke(). */
+  addDrawing(id: string, points: readonly number[]) {
+    const seat = this.campaign.seats.get(this.seat);
+    if (this.role === 'spectator' || !seat) return;
+    this.sendDrawing(id, points, { type: 'items.added', kind: 'drawings', items: [{ id, seat: seat.id, colour: seat.colour, points }] });
+  }
+
+  /** The DM may erase any drawing, players only their own. */
+  canErase(d: Drawing) {
+    return this.role === 'dm' || (this.role === 'player' && d.seat === this.seat);
+  }
+
+  removeDrawings(ids: readonly string[]) {
+    if (ids.length) this.sendErased(ids, { type: 'items.removed', kind: 'drawings', ids });
+  }
+
+  protected abstract sendDrawing(id: string, points: readonly number[], predicted: SceneEvent): void;
+  protected abstract sendErased(ids: readonly string[], predicted: SceneEvent): void;
   /** Live messages for the other clients. */
   sendDrag(_id: string, _at: Point | null) {}
   sendStroke(_id: string, _points: readonly number[], _ended: boolean) {}
@@ -139,6 +157,14 @@ export class LocalGame extends Game {
 
   protected sendRotation(id: string, rotation: number) {
     this.apply({ type: 'item.changed', kind: 'tokens', id, change: { rotation } });
+  }
+
+  protected sendDrawing(_id: string, _points: readonly number[], event: SceneEvent) {
+    this.apply(event);
+  }
+
+  protected sendErased(_ids: readonly string[], event: SceneEvent) {
+    this.apply(event);
   }
 
   apply(event: SceneEvent) {

@@ -26,6 +26,7 @@
   const object = $derived(id ? scene.objects.get(id) : undefined);
   const wall = $derived(id ? scene.walls.get(id) : undefined);
   const note = $derived(id ? scene.notes.get(id) : undefined);
+  const drawing = $derived(id ? scene.drawings.get(id) : undefined);
   const loose = $derived(id ? scene.lights.get(id) : undefined);
   const piece = $derived(token ?? object);
   const light = $derived(loose ?? (piece && [...scene.lights.values()].find((l) => l.carrier === piece.id)));
@@ -122,6 +123,10 @@
   {#if piece}
     <hr />
     <label class="check"><input type="checkbox" checked={!!light} onchange={(e) => carryLight(e.currentTarget.checked)} /> Carries a light</label>
+  {/if}
+  {#if drawing}
+    <h2>Drawing</h2>
+    <span class="muted">By {campaign.seats.get(drawing.seat)?.name ?? 'someone who has left'}</span>
   {/if}
   {#if loose}<h2>Light</h2>{/if}
   {#if light}{@render lightFields(light)}{/if}

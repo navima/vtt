@@ -9,7 +9,7 @@ import type { Store } from './db.ts';
 /** A command that cannot be carried out. The message is shown to the user. */
 export class Rejection extends Error {}
 
-const LIMITS: Record<ItemKind, number> = { walls: 5000, tokens: 1000, objects: 1000, lights: 200, notes: 1000 };
+const LIMITS: Record<ItemKind, number> = { walls: 5000, tokens: 1000, objects: 1000, lights: 200, notes: 1000, drawings: 1000 };
 const MAX_SCENES = 200;
 const MAX_SEATS = 50;
 const BLANK_CELLS = 30;
@@ -75,7 +75,7 @@ const sceneInfo = (s: SceneState): SceneInfo => ({ id: s.id, name: s.name, map: 
 function emptyScene(name: string): SceneState {
   return {
     id: newId(), name, cols: BLANK_CELLS, rows: BLANK_CELLS, map: null, grid: DEFAULT_GRID, arrival: [BLANK_CELLS / 2, BLANK_CELLS / 2],
-    ambient: 2, ruleSet: null, walls: new Map(), tokens: new Map(), objects: new Map(), lights: new Map(), notes: new Map(),
+    ambient: 2, ruleSet: null, walls: new Map(), tokens: new Map(), objects: new Map(), lights: new Map(), notes: new Map(), drawings: new Map(),
   };
 }
 
@@ -126,6 +126,23 @@ export function handleCommand(draft: Draft, seat: Seat, command: Command, store:
       if (pathBlocked(scene, path)) throw new Rejection('A wall is in the way');
     }
     draft.inScene(scene.id, { type: 'token.moved', id: token.id, path });
+    return;
+  }
+
+  if (command.type === 'drawing.add' || command.type === 'drawing.remove') {
+    if (seat.role === 'spectator') throw new Rejection('Spectators cannot draw');
+    if (seat.role !== 'dm' && command.scene !== campaign.activeScene) throw new Rejection('The scene has changed');
+    if (command.type === 'drawing.add') {
+      if (seat.muted) throw new Rejection('The DM has turned off your drawing');
+      return editScene(draft, command.scene, {
+        type: 'items.added', kind: 'drawings', items: [{ id: command.id, seat: seat.id, colour: seat.colour, points: command.points }],
+      });
+    }
+    const { drawings } = draft.scene(command.scene);
+    // Someone else may have removed some of them a moment ago.
+    const ids = command.ids.filter((id) => drawings.has(id));
+    if (seat.role !== 'dm' && ids.some((id) => drawings.get(id)!.seat !== seat.id)) throw new Rejection('You can only erase your own drawings');
+    if (ids.length) editScene(draft, command.scene, { type: 'items.removed', kind: 'drawings', ids });
     return;
   }
 

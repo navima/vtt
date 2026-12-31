@@ -190,6 +190,14 @@ export class OnlineGame extends Game {
     this.send({ type: 'token.rotate', scene: this.scene.id, id, rotation }, [{ type: 'item.changed', kind: 'tokens', id, change: { rotation } }]);
   }
 
+  protected sendDrawing(id: string, points: readonly number[], predicted: SceneEvent) {
+    this.send({ type: 'drawing.add', scene: this.scene.id, id, points }, [predicted]);
+  }
+
+  protected sendErased(ids: readonly string[], predicted: SceneEvent) {
+    this.send({ type: 'drawing.remove', scene: this.scene.id, ids }, [predicted]);
+  }
+
   openScene(id: string) {
     if (id !== this.scene.id) this.transmit({ t: 'open', scene: id });
   }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_GRID, DEMO_SCENE, ExplorationTracker, NO_INITIATIVE, advance, applyCampaignEvent, applyEvent, arrivalPlaces, copyScene, createTestScene,
+  DEFAULT_GRID, DEMO_SCENE, ExplorationTracker, MAX_DRAWING_POINTS, NO_INITIATIVE, advance, applyCampaignEvent, applyEvent, arrivalPlaces, copyScene, createTestScene,
   decodeExplored, encodeExplored, fromBase64, gridDistance, mapCells, packScene, random, removeEntries, reorderTie, saveEntry, sceneChecksum,
-  pathDistance, rulerLength, templateCells, templateEnd, toBase64, unpackScene, type CampaignState, type InitiativeEntry, type RuleSet, type Ruler, type SceneEvent,
+  pathDistance, rulerLength, templateCells, segmentDistance, simplifyStroke, strokeDistance, templateEnd, toBase64, unpackScene, type CampaignState, type InitiativeEntry, type RuleSet, type Ruler, type SceneEvent,
 } from '../src/index';
 
 const demo = createTestScene(DEMO_SCENE);
@@ -97,6 +97,40 @@ describe('grid', () => {
     const places = arrivalPlaces(demo, [1, 1, 2, 1]);
     expect(new Set(places.map(String)).size).toBe(4);
     for (const [x, y] of places) expect(Math.hypot(x - demo.arrival[0], y - demo.arrival[1])).toBeLessThan(6);
+  });
+});
+
+describe('drawings', () => {
+  it('leaves out points without changing the line visibly', () => {
+    expect(simplifyStroke([0, 0, 1, 0.004, 2, 0, 2, 1, 2, 2])).toEqual([0, 0, 2, 0, 2, 2]);
+    const circle = Array.from({ length: 3000 }, (_, i) => [5 + Math.cos(i / 400) * 3, 5 + Math.sin(i / 400) * 3]).flat();
+    const kept = simplifyStroke(circle);
+    expect(kept.length).toBeLessThan(200);
+    for (let i = 0; i < circle.length; i += 2) expect(strokeDistance(kept, circle[i]!, circle[i + 1]!)).toBeLessThan(0.03);
+  });
+
+  it('keeps even the wildest line within the limit', () => {
+    const rnd = random(1);
+    const kept = simplifyStroke(Array.from({ length: 10_000 }, () => rnd() * 30));
+    expect(kept.length).toBeGreaterThan(4);
+    expect(kept.length).toBeLessThanOrEqual(2 * MAX_DRAWING_POINTS);
+  });
+
+  it('makes nothing of a click', () => {
+    expect(simplifyStroke([3, 3])).toEqual([]);
+    expect(simplifyStroke([3, 3, 3.001, 3, 3, 3])).toEqual([]);
+  });
+
+  it('measures the distance to a line, not to its points', () => {
+    expect(strokeDistance([0, 0, 10, 0, 10, 10], 5, 2)).toBe(2);
+    expect(segmentDistance(1, 1, 1, 1, 4, 5)).toBe(5);
+  });
+
+  it('stay at the same place on the picture when the grid is adjusted', () => {
+    const map = { asset: 'x', width: 1000, height: 500, levels: 1 };
+    const before = { ...demo, map, grid: DEFAULT_GRID, cols: 10, rows: 5, drawings: new Map([['d', { id: 'd', seat: 's', colour: 0, points: [2, 1, 4, 1] }]]) };
+    const grid = { ...DEFAULT_GRID, size: 50, offsetX: 25 };
+    expect(applyEvent(before, { type: 'scene.layout', map, grid, ...mapCells(map, grid) }).drawings.get('d')!.points).toEqual([4.5, 2, 8.5, 2]);
   });
 });
 

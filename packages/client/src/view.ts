@@ -1,5 +1,5 @@
 import {
-  MAX_CORNERS, newId, pathBlocked, pathDistance, rulerLength, rulerRoute, templateCells, templateEnd, templateOutline, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Template, type Token, type Wall,
+  MAX_CORNERS, newId, segmentDistance, simplifyStroke, strokeDistance, pathBlocked, pathDistance, rulerLength, rulerRoute, templateCells, templateEnd, templateOutline, type Drawing, type ItemKind, type MapObject, type Point, type Ruler, type SceneEdit, type SceneEvent, type Template, type Token, type Wall,
 } from '@vtt/shared';
 import { ColorMatrixFilter, Container, Graphics, Sprite, Text, type Texture, type WebGLRenderer } from 'pixi.js';
 import { Pictures } from './art';
@@ -41,11 +41,15 @@ type Drag =
   /** `path` is the way the pointer went. `corners` are set with Shift or the right button. */
   | { kind: 'token'; id: string; offset: Point; path: Point[]; corners: Point[]; x: number; y: number }
   | { kind: 'item'; of: 'objects' | 'lights' | 'notes'; id: string; offset: Point; x: number; y: number; moved: boolean; click: () => void }
-  | { kind: 'draw'; stroke: string; unsent: number[]; sentAt: number }
+  /** `points` is the whole line if it is to stay, otherwise null. */
+  | { kind: 'draw'; stroke: string; unsent: number[]; sentAt: number; points: number[] | null }
   /** `at` is the corner set by pressing. Null when a finger is still choosing where the segment ends. */
   | { kind: 'wall'; at: Point | null }
-  /** Walls touched so far. They are removed when the drag ends, so that it can still be cancelled. */
-  | { kind: 'erase'; at: Point; reach: number; ids: Set<string> }
+  /**
+   * Walls or drawings touched so far. They are removed when the drag ends, so that it can still be cancelled.
+   * What is touched first decides which of the two, so that erasing a drawing spares the walls below it.
+   */
+  | { kind: 'erase'; at: Point; reach: number; of: 'walls' | 'drawings' | null; ids: Set<string> }
   | { kind: 'measure'; ruler: Ruler }
   | { kind: 'box'; from: Point; to: Point };
 
@@ -72,8 +76,9 @@ const SLOW_GPU_MS = 10;
 const SLOW_INTERVAL_MS = 25;
 const SLOW_FRAMES = 3;
 
-const FADE_MS = 5000;
+const FADE_MS = 15_000;
 const STROKE_TIMEOUT_MS = 2000;
+const STROKE_WIDTH = 0.1;
 const PULSE_MS = 1200;
 /** Annotation points are sent in batches this far apart. */
 const STROKE_BATCH_MS = 50;
@@ -81,7 +86,7 @@ const STROKE_BATCH_MS = 50;
 const HOLD_MS = 3000;
 /** Screen distance within which walls snap to the ends of others. */
 const WALL_SNAP_PIXELS = 14;
-/** How close the eraser must come to a wall, in cells. */
+/** How close the eraser must come to a wall or drawing, in cells. */
 const ERASER_REACH = 0.2;
 /** A finger that moves less than this is tapping or holding, in CSS pixels. */
 const TOUCH_SLOP = 8;
@@ -116,9 +121,11 @@ export class MapView {
   /** On-screen substitutes for holding Shift (DM only) and Alt. */
   extend = false;
   free = false;
-  /** What the wall tool draws. */
   /** What the measuring tool draws. */
   measureShape: 'line' | Template = 'line';
+  /** Whether what the draw tool draws stays on the map, instead of fading. */
+  drawPermanent = false;
+  /** What the wall tool draws. */
   wallKind: Wall['kind'] = 'wall';
   /** Whether the wall tool snaps. Separate from `free`, so that tokens keep snapping. */
   wallSnap = true;
@@ -159,12 +166,16 @@ export class MapView {
   private readonly arrival = new Graphics();
   /** Distances. Kept for reuse, hidden while there are fewer to show. */
   private readonly labels = new Container<Text>();
+  private readonly drawingLayer = new Container();
   private readonly strokeLayer = new Container();
   private readonly overlay = new Graphics();
   private readonly tokenSprites = new Map<string, Sprite>();
   private readonly objectSprites = new Map<string, Sprite>();
   private readonly lightSprites = new Map<string, Sprite>();
   private readonly noteTexts = new Map<string, Text>();
+  private readonly drawings = new Map<string, Graphics>();
+  /** What each of them shows. */
+  private readonly drawn = new WeakMap<Graphics, Drawing>();
   private readonly strokes = new Map<string, Stroke>();
   private readonly previews = new Map<string, Preview>();
   private pulses: { x: number; y: number; size: number; start: number }[] = [];
@@ -203,6 +214,7 @@ export class MapView {
   private drawnVision: unknown = null;
   private drawnWalls: unknown = null;
   private drawnRole: unknown = null;
+  private drawnDrawings: unknown = null;
   private drawnLines: readonly Wall[] = [];
   private lastFrame = 0;
   private frameNumber = 0;
@@ -217,7 +229,7 @@ export class MapView {
     desaturate.desaturate();
     this.greyTokens.filters = [desaturate];
     this.dmLayer.addChild(this.dmWalls, this.dmLights, this.dmNotes);
-    this.world.addChild(this.arrival, this.greyTokens, this.tokens, this.dmLayer, this.strokeLayer, this.overlay, this.labels);
+    this.world.addChild(this.arrival, this.drawingLayer, this.greyTokens, this.tokens, this.dmLayer, this.strokeLayer, this.overlay, this.labels);
     this.screenRoot.addChild(this.fog.composite, this.world);
 
     this.openScene = game.scene.id;
@@ -264,6 +276,8 @@ export class MapView {
     for (const id of this.selection) if (!this.kindOf(id)) this.selection.delete(id);
     for (const e of events) {
       if (e.type === 'token.moved') this.glide(e.id);
+      // The line drawn live has served its purpose.
+      else if (e.type === 'items.added' && e.kind === 'drawings') for (const d of e.items) { this.dropStroke(d.id); this.dropStroke(`${d.seat}:${d.id}`); }
       else this.pulseRevealed(e);
     }
   }
@@ -439,8 +453,14 @@ export class MapView {
     s.points.push(...points);
     s.updated = performance.now();
     s.dirty = true;
-    if (ended) s.ended = s.updated;
+    // After a pause that looked like the end, it goes on.
+    s.ended = ended ? s.updated : null;
     this.invalidate();
+  }
+
+  private dropStroke(id: string) {
+    this.strokes.get(id)?.graphics.destroy();
+    this.strokes.delete(id);
   }
 
   clearAnnotations() {
@@ -465,7 +485,7 @@ export class MapView {
   deleteSelection() {
     const { scene } = this.game;
     // Lights first, because those carried by a deleted token go with it.
-    const events = (['lights', 'tokens', 'objects', 'walls', 'notes'] as const).flatMap((kind): SceneEdit[] => {
+    const events = (['lights', 'tokens', 'objects', 'walls', 'notes', 'drawings'] as const).flatMap((kind): SceneEdit[] => {
       const ids = [...this.selection].filter((id) => scene[kind].has(id));
       return ids.length ? [{ type: 'items.removed', kind, ids }] : [];
     });
@@ -693,6 +713,14 @@ export class MapView {
       const at = this.drag?.kind === 'item' && this.drag.id === n.id ? this.drag : n;
       s.position.set(at.x, at.y);
     }, this.dmNotes, noteText);
+    if (this.drawnDrawings !== scene.drawings) {
+      this.drawnDrawings = scene.drawings;
+      this.syncSprites(this.drawings, scene.drawings.values(), (d, g) => {
+        if (this.drawn.get(g) === d) return;
+        this.drawn.set(g, d);
+        trace(g.clear(), d.points).stroke({ width: STROKE_WIDTH, color: d.colour, cap: 'round', join: 'round' });
+      }, this.drawingLayer, () => new Graphics());
+    }
   }
 
   private syncSprites<T extends { id: string }, S extends Container = Sprite>(
@@ -764,8 +792,9 @@ export class MapView {
 
   /** Annotations, selection, pulses and tool feedback. Returns whether anything is still changing. */
   private drawEffects(now: number): boolean {
+    const own = this.drag?.kind === 'draw' ? this.drag.stroke : null;
     for (const [id, s] of this.strokes) {
-      if (s.ended === null && now - s.updated > STROKE_TIMEOUT_MS) s.ended = s.updated;
+      if (s.ended === null && id !== own && now - s.updated > STROKE_TIMEOUT_MS) s.ended = s.updated;
       const age = s.ended === null ? 0 : (now - s.ended) / FADE_MS;
       if (age >= 1) {
         s.graphics.destroy();
@@ -775,9 +804,7 @@ export class MapView {
       s.graphics.alpha = 1 - age;
       if (!s.dirty) continue;
       s.dirty = false;
-      s.graphics.clear().moveTo(s.points[0]!, s.points[1]!);
-      for (let i = 2; i < s.points.length; i += 2) s.graphics.lineTo(s.points[i]!, s.points[i + 1]!);
-      s.graphics.stroke({ width: 0.1, color: s.colour, cap: 'round', join: 'round' });
+      trace(s.graphics.clear(), s.points).stroke({ width: STROKE_WIDTH, color: s.colour, cap: 'round', join: 'round' });
     }
 
     const { overlay, game, drag } = this;
@@ -791,11 +818,14 @@ export class MapView {
     }
     for (const id of this.selection) {
       const t = scene.tokens.get(id), w = scene.walls.get(id), n = this.noteTexts.get(id);
-      const item = scene.objects.get(id) ?? scene.lights.get(id);
+      const item = scene.objects.get(id) ?? scene.lights.get(id), line = scene.drawings.get(id);
       if (t) ring(overlay, shownAt(id).x, shownAt(id).y, t.size * 0.5);
       else if (w) overlay.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2);
       else if (n) overlay.rect(n.x - n.width / 2 - 0.08, n.y - n.height / 2 - 0.04, n.width + 0.16, n.height + 0.08);
-      else if (item) {
+      else if (line) {
+        trace(overlay, line.points).stroke({ width: STROKE_WIDTH * 2, color: 0x9fd8ff, alpha: 0.6, cap: 'round', join: 'round' });
+        continue;
+      } else if (item) {
         const at = drag?.kind === 'item' && drag.id === id ? drag : item;
         ring(overlay, at.x, at.y, 'size' in item ? item.size * 0.55 : 0.45);
       } else continue;
@@ -816,10 +846,11 @@ export class MapView {
     }
     if (drag?.kind === 'erase' && drag.ids.size) {
       for (const id of drag.ids) {
-        const w = scene.walls.get(id);
+        const w = scene.walls.get(id), line = scene.drawings.get(id);
         if (w) overlay.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2);
+        else if (line) trace(overlay, line.points);
       }
-      overlay.stroke({ width: 0.26, color: 0xff3030, alpha: 0.8, cap: 'round' });
+      overlay.stroke({ width: 0.26, color: 0xff3030, alpha: 0.8, cap: 'round', join: 'round' });
     }
     this.drawDistances(distances);
     if (this.chain) {
@@ -1127,7 +1158,7 @@ export class MapView {
           break;
         }
         const stroke = newId();
-        this.drag = { kind: 'draw', stroke, unsent: [...at], sentAt: 0 };
+        this.drag = { kind: 'draw', stroke, unsent: [...at], sentAt: 0, points: this.drawPermanent ? [...at] : null };
         this.annotate(stroke, at, seat?.colour ?? 0xffd166);
         return;
       }
@@ -1159,9 +1190,9 @@ export class MapView {
         return;
       }
       case 'erase': {
-        if (!dm) break;
+        if (game.role === 'spectator') break;
         const reach = Math.max(ERASER_REACH, this.reach(e));
-        this.drag = { kind: 'erase', at, reach, ids: new Set() };
+        this.drag = { kind: 'erase', at, reach, of: null, ids: new Set() };
         this.eraseTo(this.drag, at);
         return;
       }
@@ -1217,6 +1248,7 @@ export class MapView {
         const points = e.getCoalescedEvents?.().length ? this.coalesced(e) : at;
         this.annotate(d.stroke, points, 0);
         d.unsent.push(...points);
+        d.points?.push(...points);
         const now = performance.now();
         if (now - d.sentAt < STROKE_BATCH_MS) return;
         d.sentAt = now;
@@ -1282,8 +1314,13 @@ export class MapView {
       case 'pan':
         if (!d.moved) d.click?.();
         return;
-      case 'draw':
-        return this.endStroke(d);
+      case 'draw': {
+        this.endStroke(d);
+        const points = d.points && simplifyStroke(d.points);
+        // A click alone leaves nothing to see.
+        if (points?.length) this.game.addDrawing(d.stroke, points);
+        return;
+      }
       case 'wall': {
         // Pressing, dragging and releasing draws a segment too.
         const to = this.wallPoint(at, free);
@@ -1292,8 +1329,10 @@ export class MapView {
       }
       case 'erase': {
         // Someone else may have removed some of them meanwhile.
-        const ids = [...d.ids].filter((id) => this.game.scene.walls.has(id));
-        if (ids.length) this.game.edit({ type: 'items.removed', kind: 'walls', ids });
+        const of = d.of ?? 'walls';
+        const ids = [...d.ids].filter((id) => this.game.scene[of].has(id));
+        if (of === 'drawings') this.game.removeDrawings(ids);
+        else if (ids.length) this.game.edit({ type: 'items.removed', kind: 'walls', ids });
         return;
       }
       case 'measure':
@@ -1404,7 +1443,7 @@ export class MapView {
     this.chain = { from: to, to };
   }
 
-  /** Marks the walls between the last place of the eraser and this one. Only the closest at each step, to spare those next to it. */
+  /** Marks the walls or drawings between the last place of the eraser and this one. Only the closest at each step, to spare those next to it. */
   private eraseTo(d: Extract<Drag, { kind: 'erase' }>, [x, y]: Point) {
     const [x0, y0] = d.at;
     const steps = Math.max(1, Math.ceil(Math.hypot(x - x0, y - y0) / d.reach));
@@ -1412,20 +1451,27 @@ export class MapView {
       const px = x0 + ((x - x0) * i) / steps, py = y0 + ((y - y0) * i) / steps;
       let best = d.reach;
       let hit: string | null = null;
-      for (const w of this.game.scene.walls.values()) {
-        const distance = wallDistance(w, px, py);
-        if (distance >= best) continue;
+      const { role, scene } = this.game;
+      let of = d.of;
+      const consider = (kind: 'walls' | 'drawings', id: string, distance: number) => {
+        if (distance >= best) return;
         best = distance;
-        hit = w.id;
+        hit = id;
+        of = kind;
+      };
+      if (role === 'dm' && d.of !== 'drawings') for (const w of scene.walls.values()) consider('walls', w.id, wallDistance(w, px, py));
+      if (d.of !== 'walls') for (const l of scene.drawings.values()) if (this.game.canErase(l)) consider('drawings', l.id, strokeDistance(l.points, px, py));
+      if (hit) {
+        d.ids.add(hit);
+        d.of = of;
       }
-      if (hit) d.ids.add(hit);
     }
     d.at = [x, y];
   }
 
   kindOf(id: string): ItemKind | null {
     const { scene } = this.game;
-    return (['tokens', 'objects', 'lights', 'walls', 'notes'] as const).find((k) => scene[k].has(id)) ?? null;
+    return (['tokens', 'objects', 'lights', 'walls', 'notes', 'drawings'] as const).find((k) => scene[k].has(id)) ?? null;
   }
 
   private tokenAt([x, y]: Point): Token | undefined {
@@ -1482,6 +1528,12 @@ export class MapView {
       best = d;
       hit = { kind: 'walls', id: w.id };
     }
+    for (const l of scene.drawings.values()) {
+      const d = strokeDistance(l.points, x, y);
+      if (d >= best) continue;
+      best = d;
+      hit = { kind: 'drawings', id: l.id };
+    }
     const near = hit ? undefined : this.tokenNear(at, reach);
     return near ? { kind: 'tokens', id: near.id } : hit;
   }
@@ -1506,10 +1558,11 @@ export class MapView {
 
   private selectBox([x1, y1]: Point, [x2, y2]: Point) {
     const inside = (x: number, y: number) => x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && y >= Math.min(y1, y2) && y <= Math.max(y1, y2);
-    const { tokens, objects, lights, walls, notes } = this.game.scene;
+    const { tokens, objects, lights, walls, notes, drawings } = this.game.scene;
     for (const i of [...tokens.values(), ...objects.values(), ...notes.values()]) if (inside(i.x, i.y)) this.selection.add(i.id);
     for (const l of lights.values()) if (!l.carrier && inside(l.x, l.y)) this.selection.add(l.id);
     for (const w of walls.values()) if (inside(w.x1, w.y1) && inside(w.x2, w.y2)) this.selection.add(w.id);
+    for (const d of drawings.values()) if (d.points.every((_, i) => i % 2 || inside(d.points[i]!, d.points[i + 1]!))) this.selection.add(d.id);
     this.onUiChange();
   }
 
@@ -1535,9 +1588,14 @@ export class MapView {
 }
 
 function wallDistance({ x1, y1, x2, y2 }: Wall, x: number, y: number): number {
-  const dx = x2 - x1, dy = y2 - y1;
-  const t = Math.min(1, Math.max(0, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy || 1)));
-  return Math.hypot(x1 + dx * t - x, y1 + dy * t - y);
+  return segmentDistance(x1, y1, x2, y2, x, y);
+}
+
+/** Adds a line through the points, for the caller to stroke. */
+function trace(g: Graphics, points: readonly number[]): Graphics {
+  g.moveTo(points[0]!, points[1]!);
+  for (let i = 2; i < points.length; i += 2) g.lineTo(points[i]!, points[i + 1]!);
+  return g;
 }
 
 function noteText(): Text {

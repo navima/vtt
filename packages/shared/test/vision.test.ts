@@ -14,7 +14,7 @@ const light = (id: string, x: number, y: number, extra: Partial<Light> = {}): Li
 const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((i) => [i.id, i]));
 const scene = (o: { walls?: Wall[]; tokens?: Token[]; lights?: Light[]; ambient?: 0 | 1 | 2 }): SceneState => ({
   id: 's', name: 's', cols: 20, rows: 20, map: null, grid: DEFAULT_GRID, arrival: [10, 10], ambient: o.ambient ?? 2, ruleSet: null,
-  walls: byId(o.walls ?? []), tokens: byId(o.tokens ?? []), objects: new Map(), lights: byId(o.lights ?? []), notes: new Map(),
+  walls: byId(o.walls ?? []), tokens: byId(o.tokens ?? []), objects: new Map(), lights: byId(o.lights ?? []), notes: new Map(), drawings: new Map(),
 });
 
 /** Slow reference: is the straight line free of sight-blocking walls? Null when too close to call. */

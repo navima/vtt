@@ -10,14 +10,17 @@ export type WireCampaign = Omit<Wire<CampaignState, 'seats'>, 'grants'> & { gran
 export function packScene(s: SceneState): WireScene {
   return {
     ...s, walls: [...s.walls.values()], tokens: [...s.tokens.values()], objects: [...s.objects.values()], lights: [...s.lights.values()],
-    notes: [...s.notes.values()],
+    notes: [...s.notes.values()], drawings: [...s.drawings.values()],
   };
 }
 
 const byId = <T extends { id: string }>(items: readonly T[]): ReadonlyMap<string, T> => new Map(items.map((i) => [i.id, i]));
 
 export function unpackScene(s: WireScene): SceneState {
-  return { ...s, walls: byId(s.walls), tokens: byId(s.tokens), objects: byId(s.objects), lights: byId(s.lights), notes: byId(s.notes) };
+  return {
+    ...s, walls: byId(s.walls), tokens: byId(s.tokens), objects: byId(s.objects), lights: byId(s.lights), notes: byId(s.notes),
+    drawings: byId(s.drawings),
+  };
 }
 
 export function packCampaign(c: CampaignState): WireCampaign {
@@ -32,16 +35,20 @@ export function unpackCampaign(c: WireCampaign): CampaignState {
 export function sceneChecksum(s: SceneState): number {
   const sort = <T extends { id: string }>(items: readonly T[]) => items.map((i) => Object.entries(i).sort(([a], [b]) => (a < b ? -1 : 1)));
   const w = packScene(s);
-  const text = JSON.stringify([w.id, w.name, w.cols, w.rows, w.ambient, w.ruleSet, w.arrival, w.map?.asset, w.grid.size, sort(w.walls), sort(w.tokens), sort(w.objects), sort(w.lights), sort(w.notes)]);
+  const text = JSON.stringify([w.id, w.name, w.cols, w.rows, w.ambient, w.ruleSet, w.arrival, w.map?.asset, w.grid.size, sort(w.walls), sort(w.tokens), sort(w.objects), sort(w.lights), sort(w.notes), sort(w.drawings)]);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
   return h >>> 0;
 }
 
-/** What a client asks for. Everything except the first two is for the DM only. */
+/** What a client asks for. Everything except the first four is for the DM only. */
 export type Command =
   | { type: 'token.move'; scene: string; id: string; path: readonly Point[] }
   | { type: 'token.rotate'; scene: string; id: string; rotation: number }
+  /** Keeps a drawing. The server adds whose it is and the colour. */
+  | { type: 'drawing.add'; scene: string; id: string; points: readonly number[] }
+  /** Players may remove only their own. */
+  | { type: 'drawing.remove'; scene: string; ids: readonly string[] }
   | { type: 'scene.edit'; scene: string; events: readonly SceneEdit[] }
   | { type: 'scene.create'; name: string; from: 'blank' | 'demo' | { asset: string } }
   | { type: 'scene.duplicate'; id: string }
@@ -148,6 +155,8 @@ export function newId(): string {
 
 /** Characters in a note on the map. */
 export const MAX_NOTE = 500;
+/** Points of one permanent drawing. */
+export const MAX_DRAWING_POINTS = 500;
 export const LIGHT_LEVELS: Record<Level, string> = { 2: 'Bright', 1: 'Low light', 0: 'Darkness' };
 export const RULE_SETS: Record<RuleSet, string> = { dnd5e: 'D&D 5e', pf2e: 'Pathfinder 2e' };
 

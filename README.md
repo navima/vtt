@@ -95,7 +95,8 @@ Hidden things are hidden on screen only. A player who inspects the program in th
 | Drag the map, or right-drag anywhere | Pan |
 | Wheel, F | Zoom, show the whole map |
 | C | Directed camera on or off: pans and zooms as needed to keep all tokens that players can see on the screen. Panning or zooming yourself turns it off |
-| V, D, R | Move, draw, measure. Others see drawings and measurements. Measure also has circle, square and cone templates |
+| V, D, R | Move, draw, measure. Others see drawings and measurements. Drawings fade within 15 seconds, or stay on the map if you choose Permanent. Measure also has circle, square and cone templates |
+| X | Eraser: click a permanent drawing, or drag across several. Esc during the drag keeps them. Players can erase only their own |
 | Q, E | Rotate the selected token |
 | Esc | End the current action, then the tool, then the selection |
 
@@ -114,11 +115,11 @@ For the DM:
 | Input | Action |
 |---|---|
 | Click a door or light | Open or close, switch on or off |
-| Click a token, object or note, Shift-click anything | Select |
+| Click a token, object, note or permanent drawing, Shift-click anything | Select |
 | Shift-drag on the map | Select an area |
 | Right-click | Menu |
 | W, T, O, L, A | Wall, token, object, light, note |
-| X | Eraser: click a wall, door or window, or drag across several. Esc during the drag keeps them |
+| X | The eraser also removes walls, doors and windows. One drag erases either walls or drawings, whichever it touches first |
 | H, Delete | Hide or reveal, delete the selection |
 | M | Player movement on or off |
 | N | Next turn |

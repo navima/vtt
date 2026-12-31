@@ -36,7 +36,7 @@
   function read() {
     return {
       ready: game.ready, status: game.status, role: game.role, seatRole: game.seatRole, campaign: game.campaign, scene: game.scene,
-      presence: game.presence, tool: view?.tool ?? 'select', measureShape: view?.measureShape ?? 'line', wallKind: view?.wallKind ?? 'wall', wallSnap: view?.wallSnap ?? true, fog: view?.dmFog ?? true,
+      presence: game.presence, tool: view?.tool ?? 'select', measureShape: view?.measureShape ?? 'line', wallKind: view?.wallKind ?? 'wall', wallSnap: view?.wallSnap ?? true, fog: view?.dmFog ?? true, drawPermanent: view?.drawPermanent ?? false,
       extend: view?.extend ?? false, free: view?.free ?? false, directed: view?.directed ?? false, drawingWall: view?.drawingWall ?? false,
       selection: view ? [...view.selection] : [],
     };
@@ -154,7 +154,7 @@
       else view.cancel();
       return;
     }
-    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(dm ? { w: 'wall', x: 'erase', t: 'token', o: 'object', l: 'light', a: 'note' } : {}) };
+    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(s.role !== 'spectator' ? { x: 'erase' } : {}), ...(dm ? { w: 'wall', t: 'token', o: 'object', l: 'light', a: 'note' } : {}) };
     const tool = tools[k];
     if (tool && (tool !== 'draw' || s.role !== 'spectator')) return setTool(tool);
     if (k === 'f') return change((v) => v.fitScene());
@@ -168,13 +168,14 @@
   }
 
   const TOOLS: [Tool, string, string, string][] = [
-    ['select', 'V', 'Move', 'Move and select. Shift-drag selects an area.'], ['draw', 'D', 'Draw', 'Draw. Drawings fade after 5 seconds.'],
+    ['select', 'V', 'Move', 'Move and select. Shift-drag selects an area.'], ['draw', 'D', 'Draw', 'Draw for everyone to see. Drawings fade within 15 seconds, or stay if you choose Permanent.'],
     ['measure', 'R', 'Measure', 'Measure a distance, or the area of a circle, square or cone'], ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
-    ['erase', 'X', 'Erase', 'Erase walls, doors and windows. Click one or drag across several. Esc during a drag keeps them.'],
+    ['erase', 'X', 'Erase', 'Erase walls, doors, windows and permanent drawings. Click one or drag across several. One drag erases either walls or drawings, whichever it touches first. Esc during a drag keeps them.'],
     ['token', 'T', 'Token', 'Place a token'], ['object', 'O', 'Object', 'Place an object. It starts hidden.'], ['light', 'L', 'Light', 'Place a light'],
     ['note', 'A', 'Note', 'Write a note on the map, such as the DC of a lock. Only the DM sees it.'],
   ];
-  const tools = $derived(TOOLS.filter(([t]) => dm || t === 'select' || t === 'measure' || (t === 'draw' && s.role === 'player')));
+  const tools = $derived(TOOLS.filter(([t]) => dm || t === 'select' || t === 'measure' || ((t === 'draw' || t === 'erase') && s.role === 'player'))
+    .map((t): typeof t => (t[0] === 'erase' && !dm ? ['erase', 'X', 'Erase', 'Erase your own permanent drawings. Click one or drag across several. Esc during a drag keeps them.'] : t)));
   const SHAPES: [MapView['measureShape'], string, string][] = [
     ['line', 'Line', 'Distance between two points. Shift or right-click sets a corner.'], ['circle', 'Circle', 'Drag from the centre'], ['square', 'Square', 'Drag from corner to corner'],
     ['cone', 'Cone', 'Drag from the tip in any direction'],
@@ -201,6 +202,11 @@
       {#each tools as [tool, k, label, title]}
         <button aria-pressed={s.tool === tool} title="{title} ({k})" onclick={() => setTool(tool)}>{label}<kbd>{k}</kbd></button>
       {/each}
+      {#if s.tool === 'draw'}
+        <hr />
+        <button aria-pressed={!s.drawPermanent} title="Drawings fade within 15 seconds" onclick={() => change((v) => (v.drawPermanent = false))}>Fading</button>
+        <button aria-pressed={s.drawPermanent} title="Drawings stay on the map until someone erases them (X)" onclick={() => change((v) => (v.drawPermanent = true))}>Permanent</button>
+      {/if}
       {#if s.tool === 'measure'}
         <hr />
         {#each SHAPES as [shape, label, title]}<button aria-pressed={s.measureShape === shape} {title} onclick={() => change((v) => (v.measureShape = shape))}>{label}</button>{/each}

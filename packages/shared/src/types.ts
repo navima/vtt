@@ -70,6 +70,17 @@ export interface Note {
   readonly text: string;
 }
 
+/** A line someone drew to stay. Everyone sees it. */
+export interface Drawing {
+  readonly id: string;
+  /** Who drew it. Players may erase only their own. */
+  readonly seat: string;
+  /** 0xRRGGBB */
+  readonly colour: number;
+  /** x and y of each point in turn. */
+  readonly points: readonly number[];
+}
+
 export interface MapImage {
   /** Asset ID, or `demo` for a generated picture. */
   readonly asset: string;
@@ -110,6 +121,7 @@ export interface SceneState {
   readonly objects: ReadonlyMap<string, MapObject>;
   readonly lights: ReadonlyMap<string, Light>;
   readonly notes: ReadonlyMap<string, Note>;
+  readonly drawings: ReadonlyMap<string, Drawing>;
 }
 
 export interface Items {
@@ -118,10 +130,11 @@ export interface Items {
   objects: MapObject;
   lights: Light;
   notes: Note;
+  drawings: Drawing;
 }
 export type ItemKind = keyof Items;
 export type HideableKind = 'walls' | 'tokens' | 'objects';
-export const ITEM_KINDS: readonly ItemKind[] = ['walls', 'tokens', 'objects', 'lights', 'notes'];
+export const ITEM_KINDS: readonly ItemKind[] = ['walls', 'tokens', 'objects', 'lights', 'notes', 'drawings'];
 
 export type ItemsAdded = { [K in ItemKind]: { type: 'items.added'; kind: K; items: readonly Items[K][] } }[ItemKind];
 export type ItemChanged = { [K in ItemKind]: { type: 'item.changed'; kind: K; id: string; change: Partial<Omit<Items[K], 'id'>> } }[ItemKind];

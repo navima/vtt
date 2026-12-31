@@ -4,7 +4,7 @@ Status: agreed, version 1.3, 2026-12-31. All milestones are built. Section 3 has
 
 ## 1. Summary
 
-A self-hosted web application for running tabletop RPG sessions on a shared battle map. The DM controls the scene, players move the tokens they have been granted (when the DM allows movement) and draw temporary annotations, and spectators watch. Fog of war is driven by line of sight and lighting, and is shared by the whole party.
+A self-hosted web application for running tabletop RPG sessions on a shared battle map. The DM controls the scene, players move the tokens they have been granted (when the DM allows movement) and draw annotations, and spectators watch. Fog of war is driven by line of sight and lighting, and is shared by the whole party.
 
 One TypeScript server process holds the authoritative state. Clients hold a full copy of the active scene, compute vision locally and render on the GPU. "Performance" here means smooth rendering and low perceived latency; server throughput is not a design driver.
 
@@ -46,7 +46,6 @@ R4 and R7 are read together as follows: while player movement is on, a player ma
 - Hex grids
 - Character sheets, dice, rules automation, chat, audio and video
 - Splitting the party across maps; all players see the same scene
-- Persistent drawings
 - Hosted multi-tenant operation or more than one server process
 - Protection against players who inspect their own client (see section 8)
 
@@ -362,9 +361,10 @@ Layers, bottom to top:
 2. Grid
 3. Objects and door markers
 4. Lighting and fog
-5. Tokens
-6. Walls, light sources, hidden items and notes (DM only)
-7. Annotations, selection and measurement
+5. Permanent drawings
+6. Tokens
+7. Walls, light sources, hidden items and notes (DM only)
+8. Annotations, selection and measurement
 
 - **Map tiles.** An 8192 × 8192 image takes 256 MB as an uncompressed texture, so maps are not loaded whole. On upload, the server cuts them into 512 px WebP tiles at several zoom levels. The client loads what the viewport needs and evicts the least recently used tiles.
 - **Lighting and fog.** The light and vision masks (section 6) are drawn at half the screen resolution, and only when vision, lighting or the camera changes. One final shader pass combines the vision mask with the explored bitmap and softens the edges. Panning redraws the masks on the GPU but recomputes no polygons. Tokens are drawn above the fog, dimmed or greyed as a whole, so that they are never cut at its edge.
@@ -406,7 +406,8 @@ The server checks every command. The client uses the same rules only to hide una
 | Action | DM | Player | Spectator |
 |---|---|---|---|
 | Move or rotate a token | Any | If granted and movement is on | No |
-| Draw annotations | Yes | Yes | No |
+| Draw annotations, fading or permanent | Yes | Yes | No |
+| Erase permanent drawings | Any | Their own | No |
 | Edit scenes, tokens, objects, walls and fog | Yes | No | No |
 | Hide or reveal anything | Yes | No | No |
 | Switch scenes, rule set or player movement | Yes | No | No |
@@ -472,13 +473,20 @@ The tracker is an ordered list of entries, a current entry and a round number. O
 
 ### Annotations
 
-Annotations are freehand strokes that fade 5 seconds after the stroke ends.
+Annotations are freehand strokes that fade during the 15 seconds after the stroke ends, unless they are drawn to stay.
 
 - They are transient messages: never stored, and not visible to people who join later.
 - Points are batched at 20 Hz. Each batch carries its stroke ID, so a dropped batch leaves a straight segment instead of a broken stroke.
 - A stroke with no new points for 2 seconds counts as finished.
 - Each seat has its own colour. Annotations draw above fog.
-- The DM can clear all current strokes or mute a player's drawing.
+- The DM can clear all drawings or mute a player's drawing.
+
+**Permanent drawings.** The draw tool can also make drawings that stay. While being drawn, they are strokes like the others. When the stroke ends, the client leaves out points that make no visible difference and sends the line as a command (`drawing.add`). The server adds the seat and its colour.
+
+- They are scene items: stored, copied and exported with the scene, and visible to everyone, even above fog. Tokens are drawn on top of them.
+- A drawing is one item and is erased as a whole. Players can erase their own (`drawing.remove`), also while muted. The DM can erase, select and delete any.
+- One drag of the DM's eraser removes either walls or drawings, whichever it touches first, so that erasing a drawing spares the walls below it.
+- A stroke that is broken off, for example by a second finger or Esc, fades.
 
 ### Measurements
 
@@ -589,6 +597,6 @@ M1 comes first because line of sight with lighting on weak hardware is the main 
 | No fog brush, only reset and reveal all | Manual painting | Fog always follows vision |
 | One invite per player, one shared by spectators | A single shared link | Players can be revoked individually |
 | Trust players with full state | Filter on the server | Simple and fast, but hidden content can be inspected |
-| Fading annotations | Persistent drawings | No storage or erasing tools |
+| Annotations fade unless drawn to stay | Only one of the two | Pointing things out leaves nothing to clean up |
 | Square grid, optional snapping | Hex or gridless | Simple measurement |
 | TypeScript server | Rust or Go | One implementation of vision and rules |

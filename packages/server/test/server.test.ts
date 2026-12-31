@@ -235,6 +235,41 @@ describe('permissions', () => {
     expect(dm.seen.findLast((m) => m.t === 'drag')).toMatchObject({ at: null });
   });
 
+  it('keeps drawings, which players can erase if they are their own', async () => {
+    const { dm, alice, bob, spectator } = await party();
+    const scene = dm.scene.id;
+    const add = (c: TestClient, id: string, points: readonly number[] = [1, 1, 2, 2.5]) => c.command({ type: 'drawing.add', scene, id, points });
+    const remove = (c: TestClient, ...ids: string[]) => c.command({ type: 'drawing.remove', scene, ids });
+    await add(alice, 'a');
+    await add(bob, 'b');
+    await add(dm, 'd');
+    await spectator.sync();
+    const { colour } = dm.campaign.seats.get(alice.seat)!;
+    expect(spectator.scene.drawings.get('a')).toEqual({ id: 'a', seat: alice.seat, colour, points: [1, 1, 2, 2.5] });
+    expect([...spectator.scene.drawings.keys()]).toEqual(['a', 'b', 'd']);
+
+    await expect(add(alice, 'a')).rejects.toThrow('already exists');
+    for (const points of [[], [1, 1], [1, 1, 2], Array(1002).fill(1)]) await expect(add(alice, 'x', points)).rejects.toThrow('not valid');
+    await expect(add(spectator, 'x')).rejects.toThrow('cannot draw');
+    await expect(remove(spectator, 'a')).rejects.toThrow('cannot draw');
+    await expect(remove(alice, 'a', 'b')).rejects.toThrow('your own');
+    await dm.command({ type: 'seat.change', id: bob.seat, change: { muted: true } });
+    await expect(add(bob, 'x')).rejects.toThrow('turned off');
+
+    // They are stored, and there for whoever joins later.
+    expect([...store.loadScene(scene)!.scene.drawings.keys()]).toEqual(['a', 'b', 'd']);
+    await remove(alice, 'a', 'gone');
+    await remove(dm, 'b');
+    await dm.command({ type: 'scene.edit', scene, events: [{ type: 'items.removed', kind: 'drawings', ids: ['d'] }] });
+    await spectator.sync();
+    expect(spectator.scene.drawings.size).toBe(0);
+    expect(store.loadScene(scene)!.scene.drawings.size).toBe(0);
+
+    // Players draw on the active scene only.
+    const { id } = await dm.command({ type: 'scene.create', name: 'Other', from: 'blank' });
+    await expect(alice.command({ type: 'drawing.add', scene: id!, id: 'x', points: [1, 1, 2, 2] })).rejects.toThrow('scene has changed');
+  });
+
   it('shows measurements to the others on the scene until they end', async () => {
     const { dm, alice, bob, spectator } = await party();
     const measure = async (c: TestClient, ruler: unknown = [[1.5, 1.5], [4.5, 1.5]]) => { c.raw({ t: 'measure', ruler }); await c.sync(); };
