@@ -108,6 +108,25 @@ try {
   check('walls are drawn corner to corner', await dm.evaluate(() => game.scene.walls.size === 6 && [...game.scene.walls.values()].filter((w) => w.kind === 'door').length === 1),
     await dm.evaluate(() => [...game.scene.walls.values()]));
 
+  // Walls without snapping
+  const snap = button(dm, 'Snap');
+  const lastWall = () => dm.evaluate(() => { const w = [...game.scene.walls.values()].at(-1); return [w.x1, w.y1, w.x2, w.y2]; });
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.05);
+  const removeExtra = () => dm.evaluate(() => game.edit({ type: 'items.removed', kind: 'walls', ids: [...game.scene.walls.keys()].slice(6) }));
+  await dm.keyboard.press('w');
+  await snap.click();
+  await click(dm, 12.2, 4.3); await click(dm, 13.3, 5.8);
+  await dm.keyboard.press('Escape');
+  check('walls can be drawn without snapping', near(await lastWall(), [12.2, 4.3, 13.3, 5.8]), await lastWall());
+  // Its ends would attract the next wall.
+  await removeExtra();
+  await snap.click();
+  await click(dm, 12.2, 4.3); await click(dm, 13.3, 5.8);
+  await dm.keyboard.press('Escape');
+  check('and with snapping again', near(await lastWall(), [12, 4.5, 13.5, 6]), await lastWall());
+  await removeExtra();
+  await dm.keyboard.press('Escape');
+
   // The eraser: a click, a drag across two walls, and a drag that is cancelled
   const wallCount = (n) => game.scene.walls.size === n;
   await dm.keyboard.press('w');
@@ -338,6 +357,9 @@ try {
   await tap(8, 5);
   await swipe([8.5, 5.5], [8, 6]);
   await shot(phone, 'e2e-11-phone-walls');
+  await button(phone, 'Snap').tap();
+  check('snapping of walls has a touch button', await phone.evaluate(() => !view.wallSnap && !view.free));
+  await button(phone, 'Snap').tap();
   await button(phone, 'End wall').tap();
   await until('walls are drawn by finger', phone, (n) => game.scene.walls.size === n + 2 && !view.drawingWall
     && [...game.scene.walls.values()].slice(-2).map((w) => [w.x1, w.y1, w.x2, w.y2].join()).join(' ') === '6,5,8,5 8,5,8,6', walls);

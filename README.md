@@ -75,7 +75,7 @@ In the DM's "Scenes" panel, under "Campaign", **Export** saves the campaign as a
 
 1. **People:** enter a player's name and send them the link that appears. Create a link for spectators if you want any.
 2. **Scenes:** choose "New from image…". Set the cell size and offset until the grid matches the picture, then the ambient light.
-3. Draw the **walls** (W) from corner to corner. Doors and windows are types of wall.
+3. Draw the **walls** (W) from corner to corner. Doors and windows are types of wall. Corners snap to the grid and to other walls; turn off Snap, or hold Alt, to place them freely.
 4. Place **tokens** (T). For each character, turn on "Party member", set its senses and choose who may move it.
 5. Place **lights** (L) and **objects** (O). Objects start hidden; press H to reveal them.
 6. Press **Activate** to take everyone there. Party tokens can come along to the arrival point.

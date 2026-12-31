@@ -89,6 +89,8 @@ export class MapView {
   free = false;
   /** What the wall tool draws. */
   wallKind: Wall['kind'] = 'wall';
+  /** Whether the wall tool snaps. Separate from `free`, so that tokens keep snapping. */
+  wallSnap = true;
   /** DM only: draw lighting and fog as a translucent overlay. */
   dmFog = true;
   readonly selection = new Set<string>();
@@ -811,7 +813,7 @@ export class MapView {
   }
 
   private unsnapped(e: MouseEvent) {
-    return e.altKey || this.free;
+    return e.altKey || (this.tool === 'wall' ? !this.wallSnap : this.free);
   }
 
   /** How far beside something this pointer may land and still hit it, in cells. */

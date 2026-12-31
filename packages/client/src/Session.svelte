@@ -32,7 +32,7 @@
   function read() {
     return {
       ready: game.ready, status: game.status, role: game.role, seatRole: game.seatRole, campaign: game.campaign, scene: game.scene,
-      presence: game.presence, tool: view?.tool ?? 'select', wallKind: view?.wallKind ?? 'wall', fog: view?.dmFog ?? true,
+      presence: game.presence, tool: view?.tool ?? 'select', wallKind: view?.wallKind ?? 'wall', wallSnap: view?.wallSnap ?? true, fog: view?.dmFog ?? true,
       extend: view?.extend ?? false, free: view?.free ?? false, drawingWall: view?.drawingWall ?? false,
       selection: view ? [...view.selection] : [],
     };
@@ -168,6 +168,8 @@
 <svelte:window onkeydown={key} onpointerdown={(e) => { if (menu && !(e.target as Element).closest('.menu')) menu = null; }} />
 <svelte:head><title>{s.campaign ? `${s.campaign.name} – VTT` : 'VTT'}</title></svelte:head>
 
+{#snippet wallSnap()}<button aria-pressed={s.wallSnap} title="Snap to the grid and to the ends of other walls (Alt bypasses)" onclick={() => change((v) => (v.wallSnap = !v.wallSnap))}>Snap</button>{/snippet}
+
 <main>
   <div class="map" bind:this={host}></div>
 
@@ -179,6 +181,10 @@
       {#if s.tool === 'wall'}
         <hr />
         {#each WALLS as [kind, label]}<button aria-pressed={s.wallKind === kind} onclick={() => change((v) => (v.wallKind = kind))}>{label}</button>{/each}
+        {#if !touch.current}
+          <hr />
+          {@render wallSnap()}
+        {/if}
       {/if}
       <hr />
       <button title="Show the whole map (F)" onclick={() => change((v) => v.fitScene())}>Fit<kbd>F</kbd></button>
@@ -201,7 +207,8 @@
           <button title="Rotate right" aria-label="Rotate right" onclick={() => view!.rotateSelection(45)}>⟳</button>
         {/if}
         {#if dm && s.tool === 'select'}<button aria-pressed={s.extend} title="Tap to select several things, drag on the map to select an area" onclick={() => change((v) => (v.extend = !v.extend))}>Multi-select</button>{/if}
-        {#if s.scene.grid.snap || s.tool === 'wall'}<button aria-pressed={!s.free} title="Snap to the grid" onclick={() => change((v) => (v.free = !v.free))}>Snap</button>{/if}
+        {#if s.tool === 'wall'}{@render wallSnap()}
+        {:else if s.scene.grid.snap}<button aria-pressed={!s.free} title="Snap to the grid" onclick={() => change((v) => (v.free = !v.free))}>Snap</button>{/if}
       </div>
     {/if}
 
