@@ -171,6 +171,9 @@ export class Room {
         if (!allowed || !mayDraw(seat)) return;
         client.measuring = true;
         return this.relay(client, { t: 'measure', by: client.number, ruler: message.ruler });
+      case 'map.ping':
+        if (!allowed || seat.role !== 'dm') return;
+        return this.relay(client, { t: 'map.ping', seat: seat.id, at: message.at, target: message.target });
       case 'ping':
         return this.send(client, { t: 'pong' });
     }

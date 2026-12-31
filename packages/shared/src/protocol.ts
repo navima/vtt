@@ -95,6 +95,9 @@ export type ClientMessage =
   | { t: 'stroke'; id: string; points: readonly number[]; ended: boolean }
   /** Null when the measurement ends. */
   | { t: 'measure'; ruler: Ruler | null }
+  /** DM only: draws attention to a place, or to a token, object or door. */
+  | { t: 'map.ping'; at: Point; target: string | null }
+  /** Only checks the connection. */
   | { t: 'ping' };
 
 export type StreamEvent =
@@ -124,6 +127,7 @@ export type ServerMessage =
   | { t: 'stroke'; seat: string; id: string; points: readonly number[]; ended: boolean }
   /** `by` tells connections apart, because one seat can have several. */
   | { t: 'measure'; by: number; ruler: Ruler | null }
+  | { t: 'map.ping'; seat: string; at: Point; target: string | null }
   | { t: 'strokes.clear' }
   /** Seats that are connected. */
   | { t: 'presence'; seats: readonly string[] }

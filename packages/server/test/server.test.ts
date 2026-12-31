@@ -322,6 +322,22 @@ describe('permissions', () => {
     expect(alice.seen.flatMap((m) => (m.t === 'measure' ? [m.ruler] : []))).toEqual([[[1.5, 1.5], [4.5, 1.5]], null]);
   });
 
+  it('relays pings from the DM only, on the same scene', async () => {
+    const { dm, alice, bob, spectator, tokens } = await party();
+    const ping = (c: TestClient, at: unknown, target: string | null = null) => c.raw({ t: 'map.ping', at, target });
+    ping(alice, [1, 1]); ping(spectator, [1, 1]);
+    await alice.sync(); await spectator.sync();
+    ping(dm, [2.5, 3]); ping(dm, [4, 4], tokens[0]!.id); ping(dm, [1e9, 0]);
+    const { id } = await dm.command({ type: 'scene.create', name: 'Other', from: 'blank' });
+    dm.raw({ t: 'open', scene: id });
+    ping(dm, [5, 5]);
+    const got = async (c: TestClient) => { await c.sync(); return c.seen.filter((m) => m.t === 'map.ping'); };
+    await dm.sync();
+    const expected = [{ t: 'map.ping', seat: dm.seat, at: [2.5, 3], target: null }, { t: 'map.ping', seat: dm.seat, at: [4, 4], target: tokens[0]!.id }];
+    for (const c of [alice, bob, spectator]) expect(await got(c)).toEqual(expected);
+    expect(await got(dm)).toEqual([]);
+  });
+
   it('survives malformed input', async () => {
     const { dm, alice } = await party();
     alice.raw({ t: 'command', id: 900, command: { type: 'token.move', scene: 1 } });

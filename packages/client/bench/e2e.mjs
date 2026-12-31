@@ -359,6 +359,37 @@ try {
   await dm.getByRole('menuitem', { name: 'Duplicate' }).click();
   await until('and duplicates an object', player, () => game.scene.objects.size === 2);
 
+  // Pings
+  await dm.keyboard.press('Escape');
+  const forget = () => Promise.all([dm, player, spectator].map((p) => p.evaluate(() => { view.pings = []; })));
+  const pinged = (n) => view.pings.length === 1 && view.pings[0].target === n;
+  check('players have no ping tool', (await button(player, /^Ping/).count()) === 0 && (await button(dm, /^Ping/).count()) === 1);
+  await dm.keyboard.press('p');
+  await click(dm, 8.3, 7.7);
+  await until('the DM pings a place', player, () => view.pings.length === 1 && view.pings[0].target === null && Math.hypot(view.pings[0].at[0] - 8.3, view.pings[0].at[1] - 7.7) < 0.1);
+  check('and sees it too', await dm.evaluate(pinged, null));
+  await player.screenshot({ path: `${out}/e2e-9-ping-place.png` });
+  await forget();
+  const chest = await dm.evaluate(() => { const o = [...game.scene.objects.values()].find((o) => !o.hidden); return { id: o.id, x: o.x, y: o.y }; });
+  await click(dm, chest.x + 0.2, chest.y + 0.1);
+  await until('an object is marked itself', player, pinged, chest.id);
+  check('in its middle', near(await player.evaluate(() => view.pings[0].at), [chest.x, chest.y]));
+  await player.screenshot({ path: `${out}/e2e-9-ping-object.png` });
+  await forget();
+  await dm.evaluate((id) => game.edit({ type: 'item.hidden', kind: 'objects', ids: [id], hidden: true }), chest.id);
+  await click(dm, chest.x + 0.2, chest.y + 0.1);
+  await until('a hidden object is not given away', player, () => view.pings.length === 1 && view.pings[0].target === null);
+  await dm.evaluate((id) => game.edit({ type: 'item.hidden', kind: 'objects', ids: [id], hidden: false }), chest.id);
+  await forget();
+  await dm.keyboard.press('Escape');
+  const beforePing = await player.evaluate(() => { const c = { ...view.camera }; view.centreOn(40, 7, 50); return c; });
+  await click(dm, 6.3, 9.7, { button: 'right' });
+  await dm.getByRole('menuitem', { name: 'Ping' }).click();
+  await until('the menu pings too', player, () => view.pings.length === 1);
+  await player.screenshot({ path: `${out}/e2e-9-ping-arrow.png` });
+  await player.evaluate((c) => { Object.assign(view.camera, c); view.moveCamera(); }, beforePing);
+  await until('a ping ends by itself', player, () => view.pings.length === 0 && (!view.scheduled || view.strokes.size > 0));
+
   // Notes for the DM
   await dm.keyboard.press('Escape');
   await dm.keyboard.press('a');

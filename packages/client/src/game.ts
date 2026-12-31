@@ -85,6 +85,7 @@ export abstract class Game {
   sendStroke(_id: string, _points: readonly number[], _ended: boolean) {}
   /** Null ends the measurement. */
   sendRuler(_ruler: Ruler | null) {}
+  sendPing(_at: Point, _target: string | null) {}
 
   protected refresh() {
     const { perf } = this;

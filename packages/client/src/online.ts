@@ -33,6 +33,7 @@ export class OnlineGame extends Game {
   onDrag = (_id: string, _at: Point | null) => {};
   onStroke = (_id: string, _points: readonly number[], _colour: number, _ended: boolean) => {};
   onStrokesCleared = () => {};
+  onPing = (_at: Point, _target: string | null, _colour: number) => {};
 
   private socket: WebSocket | null = null;
   private epoch: string | undefined;
@@ -212,6 +213,10 @@ export class OnlineGame extends Game {
     this.sendLive({ t: 'measure', ruler }, !ruler);
   }
 
+  override sendPing(at: Point, target: string | null) {
+    this.transmit({ t: 'map.ping', at, target });
+  }
+
   private sendLive(message: NonNullable<typeof this.live>, last: boolean) {
     if (last) {
       this.stopLive();
@@ -292,6 +297,8 @@ export class OnlineGame extends Game {
         if (m.ruler) this.rulers.set(m.by, m.ruler);
         else this.rulers.delete(m.by);
         return this.onRulers();
+      case 'map.ping':
+        return this.onPing(m.at, m.target, this.campaign.seats.get(m.seat)?.colour ?? 0xffffff);
       case 'strokes.clear':
         return this.onStrokesCleared();
       case 'presence':

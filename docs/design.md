@@ -199,7 +199,7 @@ Each client has one WebSocket. JSON is used for all messages; payloads at this s
 |---|---|---|---|
 | Command (client to server) | `token.move`, `scene.edit`, `scene.activate` | n/a | No |
 | Event (server to clients) | `token.moved`, `door.toggled`, `item.hidden`, `scene.activated` | Yes, with sequence number | No |
-| Transient (relayed) | drag previews, annotation points, measurements | No | Yes |
+| Transient (relayed) | drag previews, annotation points, measurements, pings | No | Yes |
 
 ### Command flow
 
@@ -410,6 +410,7 @@ The server checks every command. The client uses the same rules only to hide una
 | Erase permanent drawings | Any | Their own | No |
 | Edit scenes, tokens, objects, walls and fog | Yes | No | No |
 | Hide or reveal anything | Yes | No | No |
+| Ping a place or thing | Yes | No | No |
 | Switch scenes, rule set or player movement | Yes | No | No |
 | Open doors, switch lights, set ambient light | Yes | No | No |
 | Change initiative in any way, including ending a turn | Yes | No | No |
@@ -500,6 +501,15 @@ A measurement is a line with its length, shown while the pointer is held down. O
 - With snapping, sizes are whole cells. Squares start at cell corners; circles and cones at half cells. Directions stay free.
 - Template sizes are straight distances. Only the line counts diagonals as the rule set does.
 - Anyone can measure, but measurements by spectators and muted players stay on their own screen.
+
+### Pings
+
+The DM can ping a place, token, object or door to draw everyone's attention to it, with the ping tool or the right-click menu.
+
+- Everyone on the same scene sees it for 4 seconds, above fog, in the colour of the DM's seat. It is a transient message (`map.ping`).
+- A ping of a token, object or door puts a ring around it, which follows a token that moves. Elsewhere, rings spread from the place.
+- If the DM pings something that players cannot see, only the place is marked, as if nothing were there.
+- An arrow at the edge of the screen points to a ping outside it. The camera does not move by itself.
 
 ### Directed camera
 

@@ -9,7 +9,7 @@ import { GpuTimer, type Perf } from './perf';
 import { gridShader, positionMesh, quad, setPositions } from './shaders';
 import { TileLayer, type Viewport } from './tiles';
 
-export type Tool = 'select' | 'draw' | 'measure' | 'wall' | 'erase' | 'token' | 'object' | 'light' | 'note' | 'arrival';
+export type Tool = 'select' | 'draw' | 'measure' | 'ping' | 'wall' | 'erase' | 'token' | 'object' | 'light' | 'note' | 'arrival';
 /** Tools that put one thing on the map per click. */
 export type Placeable = Extract<Tool, 'token' | 'object' | 'light' | 'note' | 'arrival'>;
 
@@ -34,6 +34,14 @@ interface Preview {
   targetY: number;
   /** The token itself is at the target, so the preview is over once it arrives there. */
   ending: boolean;
+}
+
+interface Ping {
+  at: Point;
+  /** What it marks, if not just a place. The mark follows a token that moves. */
+  target: string | null;
+  colour: number;
+  start: number;
 }
 
 type Drag =
@@ -80,6 +88,15 @@ const FADE_MS = 15_000;
 const STROKE_TIMEOUT_MS = 2000;
 const STROKE_WIDTH = 0.1;
 const PULSE_MS = 1200;
+/** How long a ping is shown. */
+const PING_MS = 4000;
+const PING_FADE_MS = 700;
+/** Time a ring takes to spread. */
+const PING_RING_MS = 1200;
+/** Pings are at least this large, so that they stand out on a map seen from far away. In CSS pixels. */
+const PING_PIXELS = 26;
+/** Arrows to pings that are not on the screen keep this far from its edge, in CSS pixels. */
+const PING_ARROW_INSET = 30;
 /** Annotation points are sent in batches this far apart. */
 const STROKE_BATCH_MS = 50;
 /** After a scene switch, the old picture stays for at most this long while the new map loads. */
@@ -142,8 +159,8 @@ export class MapView {
   onNotice = (_text: string) => {};
   /** A click with one of the placing tools. */
   onPlace = (_what: Placeable, _at: Point) => {};
-  /** Right click by the DM, in page coordinates. */
-  onMenu = (_x: number, _y: number, _hit: Hit | null) => {};
+  /** Right click by the DM, in page coordinates. `at` is the place on the map. */
+  onMenu = (_x: number, _y: number, _hit: Hit | null, _at: Point) => {};
   /** The pointer is over something with a name, or no longer. */
   onHover = (_name: string | null, _x: number, _y: number) => {};
 
@@ -179,6 +196,7 @@ export class MapView {
   private readonly strokes = new Map<string, Stroke>();
   private readonly previews = new Map<string, Preview>();
   private pulses: { x: number; y: number; size: number; start: number }[] = [];
+  private pings: Ping[] = [];
 
   private drag: Drag | null = null;
   /** The pointer the drag belongs to. */
@@ -261,6 +279,7 @@ export class MapView {
         this.openScene = game.scene.id;
         this.selection.clear();
         this.pulses = [];
+        this.pings = [];
         this.clearAnnotations();
         const known = this.cameras.get(game.scene.id);
         if (known) {
@@ -348,6 +367,19 @@ export class MapView {
     this.invalidate();
   }
 
+  /** The part of the screen that panels leave free, in canvas pixels. */
+  private get freeArea() {
+    const { covered } = this;
+    // On a small screen, panels may leave hardly anything free. Then keep at least half of it.
+    const share = (a: number, b: number, size: number): Point => {
+      const k = devicePixelRatio * Math.min(1, size / 2 / ((a + b) * devicePixelRatio || 1));
+      return [a * k, size - b * k];
+    };
+    const [left, right] = share(covered.left, covered.right, this.width);
+    const [top, bottom] = share(covered.top, covered.bottom, this.height);
+    return { left, right, top, bottom };
+  }
+
   /** Someone moves the camera by hand, which ends directing. */
   private takeCamera() {
     if (!this.directed) return;
@@ -379,14 +411,8 @@ export class MapView {
       return;
     }
 
-    const { camera: c, covered } = this;
-    // On a small screen, panels may leave hardly anything free. Then keep at least half of it.
-    const share = (a: number, b: number, size: number): Point => {
-      const k = devicePixelRatio * Math.min(1, size / 2 / ((a + b) * devicePixelRatio || 1));
-      return [a * k, size - b * k];
-    };
-    const [left, right] = share(covered.left, covered.right, this.width);
-    const [top, bottom] = share(covered.top, covered.bottom, this.height);
+    const { camera: c } = this;
+    const { left, right, top, bottom } = this.freeArea;
     const scale = Math.min(
       (right - left) / (x2 - x1 + DIRECTED_MARGIN * 2), (bottom - top) / (y2 - y1 + DIRECTED_MARGIN * 2), Math.min(this.width, this.height) / PARTY_CELLS,
     );
@@ -456,6 +482,49 @@ export class MapView {
     // After a pause that looked like the end, it goes on.
     s.ended = ended ? s.updated : null;
     this.invalidate();
+  }
+
+  /** DM only: draws everyone's attention to a place, or to the token, object or door there. */
+  pingAt(at: Point, hit: Hit | null) {
+    const { game } = this;
+    if (game.role !== 'dm') return;
+    // What players cannot see is not marked, only the place, so that the ping does not give it away.
+    const target = hit && this.knownToPlayers(hit) ? hit.id : null;
+    const [x, y] = (target && this.pingTarget(target)?.at) || at;
+    const to = this.snapPoint([x, y], 0, true);
+    this.showPing(to, target, game.campaign.seats.get(game.seat)?.colour ?? 0xffd166);
+    game.sendPing(to, target);
+  }
+
+  /** Also the entry point for pings from other clients. */
+  showPing(at: Point, target: string | null, colour: number) {
+    this.pings.push({ at, target, colour, start: performance.now() });
+    this.invalidate();
+  }
+
+  /** Whether players see this or remember it from exploring. Only for what a ping can mark. */
+  private knownToPlayers({ kind, id }: Hit): boolean {
+    const { scene, exploration } = this.game;
+    if (kind === 'tokens') return this.shownToPlayers(scene.tokens.get(id)!);
+    if (kind === 'objects') {
+      const o = scene.objects.get(id)!;
+      return !o.hidden && exploration.isExplored(o.x, o.y);
+    }
+    const w = kind === 'walls' ? scene.walls.get(id)! : null;
+    return w?.kind === 'door' && !w.hidden && this.besideExplored(w);
+  }
+
+  /** Where the target of a ping is on this screen and how large, or null if it cannot be seen here. */
+  private pingTarget(id: string): { at: Point; size: number } | null {
+    const { scene, role } = this.game;
+    const t = scene.tokens.get(id), o = scene.objects.get(id), w = scene.walls.get(id);
+    if (t) {
+      const s = this.tokenSprites.get(id);
+      return s?.renderable ? { at: [s.x, s.y], size: t.size } : null;
+    }
+    if (o) return role === 'dm' || !o.hidden ? { at: [o.x, o.y], size: o.size } : null;
+    if (w) return role === 'dm' || !w.hidden ? { at: [(w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2], size: Math.hypot(w.x2 - w.x1, w.y2 - w.y1) } : null;
+    return null;
   }
 
   private dropStroke(id: string) {
@@ -862,7 +931,46 @@ export class MapView {
       const k = (now - p.start) / PULSE_MS;
       ring(overlay, p.x, p.y, p.size * (0.5 + k)).stroke({ width: 0.1, color: 0xffe08a, alpha: 1 - k });
     }
-    return this.strokes.size > 0 || this.pulses.length > 0;
+    this.pings = this.pings.filter((p) => now - p.start < PING_MS);
+    for (const p of this.pings) this.drawPing(p, now - p.start);
+    return this.strokes.size > 0 || this.pulses.length > 0 || this.pings.length > 0;
+  }
+
+  /** Rings that spread from the place, or a steady one around the target. If it is not on the screen, an arrow points to it. */
+  private drawPing(ping: Ping, age: number) {
+    const { overlay, camera: c } = this;
+    const { colour } = ping;
+    const target = ping.target ? this.pingTarget(ping.target) : null;
+    const [x, y] = target?.at ?? ping.at;
+    /** One CSS pixel, in cells. */
+    const px = devicePixelRatio / c.scale;
+    const radius = Math.max((target?.size ?? 1) * 0.56, PING_PIXELS * px);
+    const width = Math.max(0.08, 3 * px);
+    const alpha = Math.min(1, (PING_MS - age) / PING_FADE_MS);
+    // A dark edge keeps it visible on a map of the same colour.
+    const line = (r: number, a: number) => {
+      ring(overlay, x, y, r).stroke({ width: width * 2, color: 0x101014, alpha: a * 0.6 });
+      ring(overlay, x, y, r).stroke({ width, color: colour, alpha: a });
+    };
+    for (const offset of [0, 0.5]) {
+      const k = age / PING_RING_MS - offset;
+      if (k >= 0) line(radius * (target ? 1 + (k % 1) : 0.2 + (k % 1) * 1.6), alpha * (1 - (k % 1)));
+    }
+    if (target) line(radius, alpha);
+    else ring(overlay, x, y, width * 1.5).fill({ color: colour, alpha }).stroke({ width: width / 2, color: 0x101014, alpha });
+
+    const { left, right, top, bottom } = this.freeArea;
+    const inset = PING_ARROW_INSET * devicePixelRatio;
+    const mx = (left + right) / 2, my = (top + bottom) / 2;
+    const dx = (x - c.x) * c.scale - mx, dy = (y - c.y) * c.scale - my;
+    const k = Math.min((mx - left - inset) / Math.abs(dx), (my - top - inset) / Math.abs(dy));
+    if (k >= 1) return;
+    const ax = c.x + (mx + dx * k) / c.scale, ay = c.y + (my + dy * k) / c.scale;
+    const length = Math.hypot(dx, dy), ux = (dx / length) * px, uy = (dy / length) * px;
+    const tip = 16 + 4 * Math.sin((age / PING_RING_MS) * 2 * Math.PI);
+    const corner = (along: number, across: number) => [ax + ux * along - uy * across, ay + uy * along + ux * across];
+    overlay.poly([...corner(tip, 0), ...corner(tip - 28, 15), ...corner(tip - 21, 0), ...corner(tip - 28, -15)])
+      .fill({ color: colour, alpha }).stroke({ width: 3 * px, color: 0x101014, alpha, join: 'round' });
   }
 
   private drawRuler(ruler: Ruler) {
@@ -932,15 +1040,21 @@ export class MapView {
         const w = scene.walls.get(id);
         if (!w) continue;
         const x = (w.x1 + w.x2) / 2, y = (w.y1 + w.y2) / 2;
-        // The middle of a door lies on the edge of what was seen, so look on both sides.
-        const nx = (w.y2 - w.y1) * 0.3, ny = (w.x1 - w.x2) * 0.3;
-        add(x, y, 1, exploration.isExplored(x + nx, y + ny) || exploration.isExplored(x - nx, y - ny));
+        add(x, y, 1, this.besideExplored(w));
         continue;
       }
       const item = scene[event.kind].get(id);
       if (!item) continue;
       add(item.x, item.y, item.size, event.kind === 'tokens' ? perceived.get(id)!.level > 0 : exploration.isExplored(item.x, item.y));
     }
+  }
+
+  /** The middle of a door lies on the edge of what was seen, so look on both sides. */
+  private besideExplored(w: Wall): boolean {
+    const { exploration } = this.game;
+    const x = (w.x1 + w.x2) / 2, y = (w.y1 + w.y2) / 2;
+    const nx = (w.y2 - w.y1) * 0.3, ny = (w.x1 - w.x2) * 0.3;
+    return exploration.isExplored(x + nx, y + ny) || exploration.isExplored(x - nx, y - ny);
   }
 
   // ---- Input ----
@@ -1172,6 +1286,12 @@ export class MapView {
           this.drag = { kind: 'measure', ruler: [from, from, shape] };
         }
         game.sendRuler(this.drag.ruler);
+        return;
+      }
+      case 'ping': {
+        if (!dm) break;
+        const reach = this.reach(e);
+        this.drag = pan(() => this.pingAt(at, this.hitAt(at, reach)));
         return;
       }
       case 'wall': {
@@ -1583,7 +1703,7 @@ export class MapView {
     if (this.game.role !== 'dm') return;
     const hit = this.hitAt(at, reach);
     if (hit && !this.selection.has(hit.id)) this.select(hit.id, false);
-    this.onMenu(x, y, hit);
+    this.onMenu(x, y, hit, at);
   }
 }
 

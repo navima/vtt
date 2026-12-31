@@ -19,7 +19,7 @@
   let failure = $state('');
   let notice = $state('');
   let tab = $state<'initiative' | 'scenes' | 'people'>('initiative');
-  let menu = $state.raw<{ x: number; y: number; hit: Hit | null } | null>(null);
+  let menu = $state.raw<{ x: number; y: number; hit: Hit | null; at: Point } | null>(null);
   let tip = $state.raw<{ name: string; x: number; y: number } | null>(null);
   /** There may be no keyboard, so its functions need buttons. */
   const touch = new MediaQuery('any-pointer: coarse');
@@ -74,10 +74,11 @@
     v.onUiChange = refresh;
     v.onNotice = showNotice;
     v.onPlace = place;
-    v.onMenu = (x, y, hit) => (menu = { x, y, hit });
+    v.onMenu = (x, y, hit, at) => (menu = { x, y, hit, at });
     v.onHover = (name, x, y) => (tip = name ? { name, x, y } : null);
     game.onDrag = (id, at) => v.preview(id, at);
     game.onStroke = (id, points, colour, ended) => v.annotate(id, points, colour, ended);
+    game.onPing = (at, target, colour) => v.showPing(at, target, colour);
     game.onStrokesCleared = () => v.clearAnnotations();
     const update = game.exploration.onUpdate;
     game.exploration.onUpdate = () => { update(); tick++; };
@@ -154,7 +155,7 @@
       else view.cancel();
       return;
     }
-    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(s.role !== 'spectator' ? { x: 'erase' } : {}), ...(dm ? { w: 'wall', t: 'token', o: 'object', l: 'light', a: 'note' } : {}) };
+    const tools: Record<string, Tool> = { v: 'select', d: 'draw', r: 'measure', ...(s.role !== 'spectator' ? { x: 'erase' } : {}), ...(dm ? { p: 'ping', w: 'wall', t: 'token', o: 'object', l: 'light', a: 'note' } : {}) };
     const tool = tools[k];
     if (tool && (tool !== 'draw' || s.role !== 'spectator')) return setTool(tool);
     if (k === 'f') return change((v) => v.fitScene());
@@ -169,7 +170,8 @@
 
   const TOOLS: [Tool, string, string, string][] = [
     ['select', 'V', 'Move', 'Move and select. Shift-drag selects an area.'], ['draw', 'D', 'Draw', 'Draw for everyone to see. Drawings fade within 15 seconds, or stay if you choose Permanent.'],
-    ['measure', 'R', 'Measure', 'Measure a distance, or the area of a circle, square or cone'], ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
+    ['measure', 'R', 'Measure', 'Measure a distance, or the area of a circle, square or cone'],
+    ['ping', 'P', 'Ping', 'Click a place, token, object or door to draw everyone\'s attention to it'], ['wall', 'W', 'Walls', 'Click from corner to corner. Right-click or Esc ends the wall.'],
     ['erase', 'X', 'Erase', 'Erase walls, doors, windows and permanent drawings. Click one or drag across several. One drag erases either walls or drawings, whichever it touches first. Esc during a drag keeps them.'],
     ['token', 'T', 'Token', 'Place a token'], ['object', 'O', 'Object', 'Place an object. It starts hidden.'], ['light', 'L', 'Light', 'Place a light'],
     ['note', 'A', 'Note', 'Write a note on the map, such as the DC of a lock. Only the DM sees it.'],
@@ -267,7 +269,8 @@
   {/if}
 
   {#if menu && dm}
-    <div class="panel menu" role="menu" style:left="{Math.min(menu.x, innerWidth - 200)}px" style:top="{Math.min(menu.y, innerHeight - (touch.current ? 250 : 190))}px">
+    <div class="panel menu" role="menu" style:left="{Math.min(menu.x, innerWidth - 200)}px" style:top="{Math.min(menu.y, innerHeight - (touch.current ? 295 : 225))}px">
+      <button role="menuitem" onclick={act(() => view!.pingAt(menu!.at, menu!.hit))}>Ping</button>
       {#if menu.hit}
         {#if door?.kind === 'door'}<button role="menuitem" onclick={act(() => game.edit({ type: 'door.toggled', id: door.id, open: !door.open }))}>{door.open ? 'Close' : 'Open'} door</button>{/if}
         {#if lamp}<button role="menuitem" onclick={act(() => game.edit({ type: 'light.toggled', id: lamp.id, on: !lamp.on }))}>Switch {lamp.on ? 'off' : 'on'}</button>{/if}

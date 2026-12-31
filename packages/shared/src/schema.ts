@@ -119,6 +119,7 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
   z.strictObject({ t: z.literal('drag'), id, at: point.nullable() }),
   z.strictObject({ t: z.literal('stroke'), id, points: list(strokePoint, 1000), ended: z.boolean() }),
   z.strictObject({ t: z.literal('measure'), ruler: z.tuple([point, rulerEnd, z.union([z.enum(['circle', 'square', 'cone']), list(point, MAX_CORNERS)]).optional()]).readonly().nullable() }),
+  z.strictObject({ t: z.literal('map.ping'), at: point, target: id.nullable() }),
   z.strictObject({ t: z.literal('ping') }),
 ]) satisfies z.ZodType<ClientMessage>;
 

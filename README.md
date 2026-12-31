@@ -118,6 +118,7 @@ For the DM:
 | Click a token, object, note or permanent drawing, Shift-click anything | Select |
 | Shift-drag on the map | Select an area |
 | Right-click | Menu |
+| P | Ping: click a place, token, object or door to draw everyone's attention to it. Also in the right-click menu. Those who have it off the screen see an arrow pointing to it |
 | W, T, O, L, A | Wall, token, object, light, note |
 | X | The eraser also removes walls, doors and windows. One drag erases either walls or drawings, whichever it touches first |
 | H, Delete | Hide or reveal, delete the selection |
