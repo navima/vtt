@@ -15,9 +15,9 @@ let store: Store;
 let origin: string;
 let clients: TestClient[];
 
-async function start() {
+async function start(dmPassword?: string) {
   store = new Store(directory);
-  server = await startServer({ store, port: 0, host: '127.0.0.1' });
+  server = await startServer({ store, port: 0, host: '127.0.0.1', dmPassword });
   origin = `http://127.0.0.1:${server.port}`;
 }
 
@@ -93,6 +93,48 @@ describe('access', () => {
     expect(await attempt(other, { Cookie: cookie.replace(campaign, other), Origin: origin })).toBe(401);
     const post = await fetch(`${origin}/api/join`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'http://evil.example' }, body: '{}' });
     expect(post.status).toBe(403);
+  });
+
+  describe('with the DM password', () => {
+    const signIn = (password: unknown) => fetch(`${origin}/api/dm-login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify({ password }),
+    });
+    const enabled = async () => ((await (await fetch(`${origin}/api/dm-login`)).json()) as { enabled: boolean }).enabled;
+
+    it('is off unless a password is set', async () => {
+      expect(await enabled()).toBe(false);
+      for (const password of ['', undefined, 'x']) expect((await signIn(password)).status).toBe(404);
+    });
+
+    it('admits the DM to every campaign, repeatedly', async () => {
+      await server.close();
+      await start('correct horse');
+      expect(await enabled()).toBe(true);
+      const ids = [store.createCampaign('One'), store.createCampaign('Two')];
+      for (let i = 0; i < 2; i++) {
+        const r = await signIn('correct horse');
+        expect(await r.json()).toEqual({ campaigns: ids });
+        const set = r.headers.getSetCookie();
+        expect(set).toHaveLength(2);
+        for (const [n, campaign] of ids.entries()) {
+          const c = new TestClient(origin, { campaign, cookie: set[n]!.split(';')[0]! });
+          clients.push(c);
+          expect((await c.connect()).role).toBe('dm');
+        }
+      }
+    });
+
+    it('refuses wrong passwords and stops guessing', async () => {
+      await server.close();
+      await start('correct horse');
+      store.createCampaign('One');
+      for (const password of ['', undefined, 5, 'Correct horse', ...Array(6).fill('x')]) {
+        const r = await signIn(password);
+        expect(r.status).toBe(401);
+        expect(r.headers.getSetCookie()).toEqual([]);
+      }
+      expect((await signIn('correct horse')).status).toBe(429);
+    });
   });
 
   it('never sends invites or cookies to clients', async () => {

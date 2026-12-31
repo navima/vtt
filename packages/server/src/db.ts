@@ -198,11 +198,15 @@ export class Store {
       const row = this.db.prepare(`SELECT id, campaign, data ->> 'role' AS role FROM seat WHERE invite = ?`).get(hash(invite)) as { id: string; campaign: string; role: Role } | undefined;
       if (!row) return null;
       if (row.role === 'dm') this.db.prepare('UPDATE seat SET invite = NULL WHERE id = ?').run(row.id);
-      const cookie = secret();
-      const expires = Date.now() + LOGIN_DAYS * 86_400_000;
-      this.db.prepare('INSERT INTO login VALUES (?, ?, ?)').run(hash(cookie), row.id, expires);
-      return { login: { cookie, campaign: row.campaign, seat: row.id }, expires };
+      return this.createLogin(row.campaign, row.id);
     });
+  }
+
+  createLogin(campaign: string, seat: string): { login: Login; expires: number } {
+    const cookie = secret();
+    const expires = Date.now() + LOGIN_DAYS * 86_400_000;
+    this.db.prepare('INSERT INTO login VALUES (?, ?, ?)').run(hash(cookie), seat, expires);
+    return { login: { cookie, campaign, seat }, expires };
   }
 
   login(cookie: string): Login | null {

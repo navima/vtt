@@ -390,6 +390,7 @@ The DM can also preview the player view. All three views are the same applicatio
 ### Invites
 
 - On first start, the server prints a one-time link that claims the DM seat. A command prints a new one when needed.
+- Optionally, the host sets a master password in the environment. It signs in as the DM of every campaign. After ten wrong attempts within a minute, the server refuses all attempts until the minute is over.
 - The DM creates a named seat for each player and sends that player its invite link. Spectators share one link.
 - The link carries a random 128-bit secret in the URL fragment, which browsers do not send in requests, so it stays out of proxy logs. The client posts it once and receives an `HttpOnly`, `SameSite=Strict` session cookie.
 - The server stores only a hash of the secret, so a link can be shown only once.

@@ -14,6 +14,9 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const join = (secret: string) =>
   call<{ campaign: string }>('/api/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret }) });
+export const dmLoginEnabled = () => call<{ enabled: boolean }>('/api/dm-login').then((r) => r.enabled);
+export const dmLogin = (password: string) =>
+  call<{ campaigns: string[] }>('/api/dm-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
 export const memberships = () => call<Membership[]>('/api/me');
 export const listImages = (campaign: string) => call<UploadedImage[]>(`/api/campaigns/${campaign}/assets`);
 export const upload = (campaign: string, kind: UploadedImage['kind'], file: File) =>

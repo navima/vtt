@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -22,11 +23,17 @@ export interface Options {
   publicUrl?: string;
   /** Where players on the network probably reach the server, for invite links. */
   address?: string;
+  /** Signs in as the DM of every campaign. Without it, only DM links do. */
+  dmPassword?: string;
 }
 
 const MAX_MESSAGE_BYTES = 1024 * 1024;
 const HEARTBEAT_MS = 15_000;
 const COOKIE = 'vtt_';
+const MAX_WRONG_PASSWORDS = 10;
+const WRONG_PASSWORD_WINDOW_MS = 60_000;
+
+const digest = (value: string) => createHash('sha256').update(value).digest();
 
 function cookies(request: IncomingMessage): Map<string, string> {
   return new Map((request.headers.cookie ?? '').split(';').map((c) => {
@@ -35,7 +42,7 @@ function cookies(request: IncomingMessage): Map<string, string> {
   }));
 }
 
-export async function startServer({ store, client, port, host, publicUrl, address }: Options) {
+export async function startServer({ store, client, port, host, publicUrl, address, dmPassword }: Options) {
   const rooms = new Map<string, Room>();
   const assets = new Assets(store.directory);
   await assets.prepare();
@@ -89,7 +96,10 @@ export async function startServer({ store, client, port, host, publicUrl, addres
   /** Exchanges an invite for a login, which the browser keeps as a cookie. */
   function signIn(request: FastifyRequest, reply: FastifyReply, secret: string): string | null {
     const joined = store.redeem(secret);
-    if (!joined) return null;
+    return joined && setLogin(request, reply, joined);
+  }
+
+  function setLogin(request: FastifyRequest, reply: FastifyReply, joined: ReturnType<Store['createLogin']>): string {
     const { campaign, cookie } = joined.login;
     reply.header('Set-Cookie', `${COOKIE}${campaign}=${cookie}; Path=/; HttpOnly; SameSite=Strict; Expires=${new Date(joined.expires).toUTCString()}${secure(request.raw) ? '; Secure' : ''}`);
     return campaign;
@@ -100,6 +110,23 @@ export async function startServer({ store, client, port, host, publicUrl, addres
     const campaign = typeof secret === 'string' ? signIn(request, reply, secret) : null;
     if (!campaign) return reply.code(404).send({ error: 'This link is no longer valid. Ask the DM for a new one.' });
     return { campaign };
+  });
+
+  app.get('/api/dm-login', async (_request, reply) => reply.header('Cache-Control', 'no-store').send({ enabled: !!dmPassword }));
+
+  // Counted for everyone together: behind a proxy, the sender's address is only a claim.
+  let wrong = 0;
+  let wrongSince = 0;
+  app.post('/api/dm-login', { bodyLimit: 1024 }, async (request, reply) => {
+    if (!dmPassword) return reply.code(404).send({ error: 'Signing in with a password is turned off' });
+    if (Date.now() - wrongSince > WRONG_PASSWORD_WINDOW_MS) wrong = 0;
+    if (wrong >= MAX_WRONG_PASSWORDS) return reply.code(429).send({ error: 'Too many wrong passwords. Try again in a minute.' });
+    const password = (request.body as { password?: unknown } | null)?.password;
+    if (typeof password !== 'string' || !timingSafeEqual(digest(password), digest(dmPassword))) {
+      if (!wrong++) wrongSince = Date.now();
+      return reply.code(401).send({ error: 'Wrong password' });
+    }
+    return { campaigns: store.campaigns().map(({ id }) => setLogin(request, reply, store.createLogin(id, store.dmSeat(id)))) };
   });
 
   app.get('/api/me', async (request, reply): Promise<Membership[]> => {

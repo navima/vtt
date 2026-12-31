@@ -34,7 +34,7 @@ async function run(command: string | undefined, args: string[]) {
     case undefined: {
       if (!store.campaigns().length) store.createCampaign('My campaign');
       const unclaimed = store.campaigns().filter((c) => !store.claimed(c.id)).map((c) => ({ ...c, link: dmLink(store, c.id) }));
-      const server = await startServer({ store, client: join(root, 'packages/client/dist'), port, host, publicUrl, address: address() });
+      const server = await startServer({ store, client: join(root, 'packages/client/dist'), port, host, publicUrl, address: address(), dmPassword: env.VTT_DM_PASSWORD });
       console.log(`Running at ${address()}\nData directory: ${data}`);
       for (const c of unclaimed) console.log(`\nOpen this link once to become the DM of "${c.name}":\n  ${c.link}`);
       let stopping = false;

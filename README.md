@@ -28,16 +28,16 @@ Set these as environment variables:
 | `VTT_HOST` | `0.0.0.0` | Network address to listen on |
 | `VTT_DATA` | `data` in this directory | Where everything is stored |
 | `VTT_PUBLIC_URL` | guessed from the network | Address players use, such as `https://vtt.example.org`. Needed behind a proxy, a tunnel or Docker |
+| `VTT_DM_PASSWORD` | none | Whoever enters this on the start page becomes the DM of every campaign. Choose a long one. Changing it does not end existing logins |
 
 ### Docker
 
 ```sh
-docker build -t vtt .
-docker run -d --name vtt -p 3000:3000 -v vtt-data:/data -e VTT_PUBLIC_URL=http://192.168.1.20:3000 vtt
+docker run -d --name vtt -p 3000:3000 -v vtt-data:/data -e VTT_PUBLIC_URL=http://192.168.1.20:3000 ghcr.io/navima/vtt
 docker logs vtt     # shows the DM link
 ```
 
-Replace the address with the one players use to reach your computer.
+Replace the address with the one players use to reach your computer. The image is published from `main`; version tags such as `v1.2.3` also publish `1.2.3`. To build it yourself, run `docker build -t vtt .`.
 
 ### Playing over the internet
 
