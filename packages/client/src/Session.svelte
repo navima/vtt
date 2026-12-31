@@ -332,7 +332,7 @@
   /* Zooming the page would leave no way back, because the map takes all gestures. */
   main { position: fixed; inset: 0; overflow: hidden; touch-action: pan-x pan-y; }
   .map { position: absolute; inset: 0; background: #000; }
-  .map :global(canvas) { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .map :global(canvas) { display: block; width: 100%; height: 100%; touch-action: none; -webkit-touch-callout: none; }
   .tools { position: absolute; top: 12px; left: 12px; gap: 4px; padding: 6px; }
   .tools button { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .height { width: min-content; min-width: 100%; }
@@ -356,7 +356,6 @@
   @media (pointer: coarse) {
     kbd { display: none; }
     .tools button, .touch button { justify-content: center; min-width: 44px; }
-    .tools, .touch, .bar { user-select: none; -webkit-user-select: none; }
   }
   @media (max-width: 900px) {
     /* Tools move to the bottom, in reach of the thumbs. */

@@ -1,5 +1,8 @@
 :root { color-scheme: dark; --panel: rgb(24 24 28 / 0.94); --line: #3a3a42; --muted: #a5a29b; --accent: #2d5f86; --accent-line: #5a9ccc; }
 html, body { margin: 0; height: 100%; background: #0c0c0e; color: #e6e4df; font: 13px/1.4 system-ui, sans-serif; }
+/* Dragging or double-clicking the interface should not select its labels. Fields need it back for Safari, and error messages are worth copying. */
+body { user-select: none; -webkit-user-select: none; }
+input, textarea, [role='alert'] { user-select: text; -webkit-user-select: text; }
 button, .button, select, input, textarea { font: inherit; color: inherit; background: #2b2b32; border: 1px solid #4a4a54; border-radius: 5px; padding: 5px 7px; box-sizing: border-box; min-width: 0; }
 input[type='checkbox'] { padding: 0; margin: 0; accent-color: var(--accent-line); }
 input[type='color'] { padding: 1px; width: 30px; height: 26px; }

@@ -182,7 +182,7 @@
 
 <style>
   :global(html, body) { margin: 0; height: 100%; background: #0c0c0e; color: #e6e4df; font: 13px/1.4 system-ui, sans-serif; color-scheme: dark; }
-  main { position: fixed; inset: 0; overflow: hidden; }
+  main { position: fixed; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; }
   .map { position: absolute; inset: 0; background: #000; }
   .map :global(canvas) { display: block; width: 100%; height: 100%; touch-action: none; }
   aside { position: absolute; top: 12px; right: 12px; width: 250px; max-height: calc(100% - 48px); overflow: auto; padding: 12px; display: grid; gap: 9px; background: rgb(24 24 28 / 0.92); border: 1px solid #3a3a42; border-radius: 8px; }
@@ -194,6 +194,7 @@
   button:hover:enabled { background: #383842; }
   button[aria-pressed='true'] { background: #2d5f86; border-color: #5a9ccc; }
   button:disabled { opacity: 0.45; }
+  table, small { user-select: text; -webkit-user-select: text; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th { text-align: left; font-weight: 500; color: #a5a29b; }
   th:not(:first-child), td:not(:first-child) { text-align: right; }
