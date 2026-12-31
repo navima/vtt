@@ -136,6 +136,7 @@
   <label class="field">Unit<input value={scene.grid.unit} maxlength="12" onchange={(e) => grid({ unit: e.currentTarget.value })} /></label>
 </div>
 <label class="check"><input type="checkbox" checked={scene.grid.snap} onchange={(e) => grid({ snap: e.currentTarget.checked })} /> Snap to grid (Alt bypasses)</label>
+<label class="check"><input type="checkbox" checked={scene.grid.hidden ?? false} onchange={(e) => grid({ hidden: e.currentTarget.checked })} /> Hide grid lines</label>
 
 <hr />
 <h2>Campaign</h2>

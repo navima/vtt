@@ -60,7 +60,7 @@ const edit = z.union([
 
 const grid = z.strictObject({
   size: z.number().min(8).max(4000), offsetX: z.number().min(0).max(4000), offsetY: z.number().min(0).max(4000),
-  distance: z.number().positive().max(100_000), unit: z.string().trim().max(12), snap: z.boolean(),
+  distance: z.number().positive().max(100_000), unit: z.string().trim().max(12), snap: z.boolean(), hidden: z.boolean().optional(),
 }) satisfies z.ZodType<Grid>;
 const entry = z.strictObject({
   id, name: title, value: z.number().min(-1000).max(1000), token: id.nullable(), hidden: z.boolean(),

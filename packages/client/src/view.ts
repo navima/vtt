@@ -508,6 +508,10 @@ export class MapView {
     const dm = game.role === 'dm';
     if (this.tiles.setScene(scene)) this.mapDirty = true;
     setPositions(this.grid, quad(scene.cols, scene.rows));
+    if (this.grid.visible === !!scene.grid.hidden) {
+      this.grid.visible = !scene.grid.hidden;
+      this.mapDirty = true;
+    }
     this.fog.setVision(game.vision);
 
     this.syncSprites(this.objectSprites, scene.objects.values(), (o, s) => {

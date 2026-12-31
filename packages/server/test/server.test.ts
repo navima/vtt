@@ -419,6 +419,8 @@ describe('images', () => {
     expect(dm.scene).toMatchObject({ cols: 15, rows: 9 });
     await dm.command({ type: 'scene.layout', scene: id, grid: { size: 50, offsetX: 10 } });
     expect(dm.scene).toMatchObject({ cols: 31, rows: 18 });
+    await dm.command({ type: 'scene.layout', scene: id, grid: { hidden: true } });
+    expect(dm.scene).toMatchObject({ cols: 31, rows: 18, grid: { size: 50, offsetX: 10, hidden: true } });
   });
 
   it('refuses SVG and files that are not images', async () => {

@@ -482,7 +482,7 @@ A measurement is a line with its length, shown while the pointer is held down.
 
 ### Grid
 
-Positions are stored as continuous coordinates in cell units. Snapping is a client-side aid that can be set per scene and bypassed with a modifier key. Each scene sets its grid size in pixels, its offset and its distance per cell. When the DM adjusts size or offset, everything on the map keeps its place on the picture. If the number of cells changes, explored areas are reset.
+Positions are stored as continuous coordinates in cell units. Snapping is a client-side aid that can be set per scene and bypassed with a modifier key. Each scene sets its grid size in pixels, its offset and its distance per cell. The grid lines can be hidden per scene for everyone, for example when the picture has its own; snapping and measuring still work. When the DM adjusts size or offset, everything on the map keeps its place on the picture. If the number of cells changes, explored areas are reset.
 
 ## 10. Data model
 

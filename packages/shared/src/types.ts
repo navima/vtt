@@ -81,6 +81,8 @@ export interface Grid {
   readonly distance: number;
   readonly unit: string;
   readonly snap: boolean;
+  /** Whether the lines are left out, for pictures that have their own. Missing in older scenes. */
+  readonly hidden?: boolean;
 }
 
 export interface SceneState {
