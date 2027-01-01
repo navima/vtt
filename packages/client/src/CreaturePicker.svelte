@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CreatureInfo, CreatureLibrary, Token } from '@vtt/shared';
+  import type { Adjustment, CreatureInfo, CreatureLibrary, Token } from '@vtt/shared';
   import { onMount } from 'svelte';
   import { loadActionIcons } from './ActionIcon.svelte';
   import { creature, findCreatures, updateCreatures } from './api';
@@ -15,6 +15,7 @@
   let text = $state('');
   let min = $state<number | null>(null);
   let max = $state<number | null>(null);
+  let adjustment = $state<Adjustment | null>(null);
   let library = $state.raw<CreatureLibrary | null>(null);
   let creatures = $state.raw<CreatureInfo[]>([]);
   let found = $state(0);
@@ -30,7 +31,7 @@
     clearTimeout(timer);
     const request = ++latest;
     try {
-      const r = await findCreatures(campaign, text, min, max);
+      const r = await findCreatures(campaign, text, min, max, adjustment);
       if (request !== latest) return;
       ({ library, creatures, found } = r);
       error = '';
@@ -63,7 +64,7 @@
   async function pick(id: string) {
     busy = true;
     try {
-      onpick(await creature(campaign, id));
+      onpick(await creature(campaign, id, adjustment));
       dialog.close();
     } catch (e) {
       error = (e as Error).message;
@@ -79,6 +80,9 @@
       <div class="row">
         <input class="grow" type="search" placeholder="Name or traits" aria-label="Name or traits" bind:value={text} oninput={search} />
         <label class="levels">Level<input class="num" type="number" aria-label="Lowest level" placeholder="–" min="-1" max="30" step="1" bind:value={min} oninput={search} />to<input class="num" type="number" aria-label="Highest level" placeholder="–" min="-1" max="30" step="1" bind:value={max} oninput={search} /></label>
+        <select aria-label="Version" title="Elite and weak creatures are a level higher or lower, with numbers to match" bind:value={adjustment} onchange={load}>
+          <option value={null}>Normal</option><option value="weak">Weak</option><option value="elite">Elite</option>
+        </select>
       </div>
       <ul class="list">
         {#each creatures as c (c.id)}

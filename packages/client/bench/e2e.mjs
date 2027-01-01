@@ -666,7 +666,16 @@ try {
   await dm.getByLabel('Lowest level').fill('');
   await dm.getByLabel('Name or traits').fill('humanoid cave');
   await until('by name and trait', dm, () => { const all = [...document.querySelectorAll('dialog li button')]; return all.length === 1 && all[0].textContent.includes('Cave Scout'); });
+  await dm.getByLabel('Version').selectOption('elite');
+  await until('with the level of its elite version', dm, () => document.querySelector('dialog li .level')?.textContent === '1');
   await shot(dm, 'e2e-9-creatures');
+  await button(dm, /Cave Scout/).click();
+  await until('which can be imported', dm, () => !document.querySelector('dialog') && [...game.campaign.prefabs.values()].some((p) => p.item.name === 'Elite Cave Scout' && p.item.stats.ac === 18));
+  await button(dm, 'Delete').last().click();
+  await until('and deleted', dm, () => game.campaign.prefabs.size === 1);
+  await button(dm, 'Import creature…').click();
+  await dm.getByLabel('Name or traits').fill('humanoid cave');
+  await until('the next import starts with normal creatures', dm, () => { const all = [...document.querySelectorAll('dialog li .level')]; return all.length === 1 && all[0].textContent === '-1'; });
   await button(dm, /Cave Scout/).click();
   await until('and imported as a prefab', dm, () => !document.querySelector('dialog') && [...game.campaign.prefabs.values()].some((p) => p.item.name === 'Cave Scout' && p.item.stats.ac === 16 && p.item.weapons.length === 2));
   for (const title of ['Actions', 'Weapons']) await unfold(title);

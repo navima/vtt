@@ -170,18 +170,20 @@ export async function startServer({ store, client, port, host, publicUrl, addres
     return image;
   });
 
+  const adjustmentOf = (value: unknown) => (value === 'elite' || value === 'weak' ? value : null);
+
   app.get('/api/campaigns/:campaign/creatures', async (request, reply) => {
     if (!requireDm(request, reply)) return reply;
-    const { text, min, max } = request.query as Record<string, unknown>;
+    const { text, min, max, adjustment } = request.query as Record<string, unknown>;
     const level = (value: unknown, otherwise: number) => (typeof value === 'string' && /^-?\d{1,3}$/.test(value) ? Number(value) : otherwise);
     return reply.header('Cache-Control', 'no-store').send({
-      library: creatures.library(), ...creatures.search(typeof text === 'string' ? text.slice(0, 200) : '', level(min, -999), level(max, 999)),
+      library: creatures.library(), ...creatures.search(typeof text === 'string' ? text.slice(0, 200) : '', level(min, -999), level(max, 999), adjustmentOf(adjustment)),
     });
   });
 
   app.get('/api/campaigns/:campaign/creatures/:id', async (request, reply) => {
     if (!requireDm(request, reply)) return reply;
-    const creature = creatures.get((request.params as { id: string }).id);
+    const creature = creatures.get((request.params as { id: string }).id, adjustmentOf((request.query as Record<string, unknown>).adjustment));
     return creature ?? reply.code(404).send({ error: 'This creature is no longer there. Search again.' });
   });
 

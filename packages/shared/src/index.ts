@@ -3,6 +3,7 @@ export * from './reducer.ts';
 export * from './rules.ts';
 export * from './initiative.ts';
 export * from './stats.ts';
+export * from './adjustment.ts';
 export * from './prefab.ts';
 export * from './layout.ts';
 export * from './drawing.ts';

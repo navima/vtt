@@ -1,4 +1,4 @@
-import type { CreatureInfo, CreatureLibrary, Membership, Token, UploadedImage } from '@vtt/shared';
+import type { Adjustment, CreatureInfo, CreatureLibrary, Membership, Token, UploadedImage } from '@vtt/shared';
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
@@ -24,11 +24,11 @@ export const upload = (campaign: string, kind: UploadedImage['kind'], file: File
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
   });
 
-export function findCreatures(campaign: string, text: string, min: number | null, max: number | null) {
-  const query = new URLSearchParams({ text, ...(min != null && { min: String(min) }), ...(max != null && { max: String(max) }) });
+export function findCreatures(campaign: string, text: string, min: number | null, max: number | null, adjustment: Adjustment | null) {
+  const query = new URLSearchParams({ text, ...(min != null && { min: String(min) }), ...(max != null && { max: String(max) }), ...(adjustment && { adjustment }) });
   return call<{ library: CreatureLibrary; creatures: CreatureInfo[]; found: number }>(`/api/campaigns/${campaign}/creatures?${query}`);
 }
-export const creature = (campaign: string, id: string) => call<Omit<Token, 'id' | 'x' | 'y'>>(`/api/campaigns/${campaign}/creatures/${encodeURIComponent(id)}`);
+export const creature = (campaign: string, id: string, adjustment: Adjustment | null) => call<Omit<Token, 'id' | 'x' | 'y'>>(`/api/campaigns/${campaign}/creatures/${encodeURIComponent(id)}${adjustment ? `?adjustment=${adjustment}` : ''}`);
 /** Null if the server has not downloaded it. */
 export async function actionFont(campaign: string): Promise<ArrayBuffer | null> {
   const response = await fetch(`/api/campaigns/${campaign}/action-font`);

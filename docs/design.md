@@ -508,6 +508,7 @@ With Pathfinder rules, the DM can search creatures by name, trait and level in t
 - The download is converted once, and every creature checked against the schema for prefabs. References, rolls and shared texts in descriptions become plain text. Pictures of creatures are not taken over.
 - The font with the icons for one to three actions, reactions and free actions comes with the same download. The icons stand next to the cost of actions and next to weapons. Without the font, there are only the words.
 - They are kept in `creatures.sqlite`, apart from everything else, and left out of backups because they can be downloaded again. If a download fails, the creatures from the one before stay.
+- The DM can choose the elite or weak version, which the server makes from the normal one when it is imported. The search then shows and compares the levels of that version. AC, attacks, DCs, saving throws, Perception, skills and the damage of Strikes change by 2, hit points by level. DCs in descriptions are changed too, except those of flat checks. Damage in descriptions and of spells is not: a note in front says how much more or less it is, because plain text does not reliably tell which of its rolls are meant.
 - An imported prefab is an ordinary one. It names the book and its licence, and does not change when the creatures are downloaded again.
 
 ### Notes on the map

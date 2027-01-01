@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import Database from 'better-sqlite3';
 import { openPromise, type Entry } from 'yauzl';
-import type { CreatureInfo, CreatureLibrary } from '@vtt/shared';
+import { adjustCreature, adjustedLevel, type Adjustment, type CreatureInfo, type CreatureLibrary } from '@vtt/shared';
 import { tokenPrefabSchema } from '@vtt/shared/schema';
 import type { Assets } from './assets.ts';
 import { Rejection } from './commands.ts';
@@ -39,6 +39,7 @@ export class Creatures {
     this.source = source;
     this.db = new Database(join(directory, 'creatures.sqlite'));
     this.db.pragma('journal_mode = WAL');
+    this.db.function('adjusted', { deterministic: true }, (level, adjustment) => adjustedLevel(level as number, adjustment as Adjustment | null));
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS creature (id TEXT PRIMARY KEY, name TEXT NOT NULL, level INTEGER NOT NULL, source TEXT NOT NULL, search TEXT NOT NULL, item TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS download (at INTEGER NOT NULL) STRICT;
@@ -58,19 +59,21 @@ export class Creatures {
     return { count, updated: at, downloading: this.running ? this.bytes : null, error: this.error };
   }
 
-  /** Every word has to be in the name or the traits. Names that start with the text come first. */
-  search(text: string, min: number, max: number): { creatures: CreatureInfo[]; found: number } {
+  /** Every word has to be in the name or the traits. Names that start with the text come first. Levels are those after the adjustment. */
+  search(text: string, min: number, max: number, adjustment: Adjustment | null = null): { creatures: CreatureInfo[]; found: number } {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10);
-    const where = `level BETWEEN ? AND ?${' AND instr(search, ?) > 0'.repeat(words.length)}`;
-    const { found } = this.db.prepare(`SELECT count(*) AS found FROM creature WHERE ${where}`).get(min, max, ...words) as { found: number };
-    const creatures = this.db.prepare(`SELECT id, name, level, source FROM creature WHERE ${where} ORDER BY instr(search, ?) <> 1, name COLLATE NOCASE, level, source LIMIT ${MAX_RESULTS}`)
-      .all(min, max, ...words, words.join(' ')) as CreatureInfo[];
+    const where = `adjusted(level, ?) BETWEEN ? AND ?${' AND instr(search, ?) > 0'.repeat(words.length)}`;
+    const { found } = this.db.prepare(`SELECT count(*) AS found FROM creature WHERE ${where}`).get(adjustment, min, max, ...words) as { found: number };
+    const creatures = this.db.prepare(`SELECT id, name, adjusted(level, ?) AS level, source FROM creature WHERE ${where} ORDER BY instr(search, ?) <> 1, name COLLATE NOCASE, level, source LIMIT ${MAX_RESULTS}`)
+      .all(adjustment, adjustment, min, max, ...words, words.join(' ')) as CreatureInfo[];
     return { creatures, found };
   }
 
-  get(id: string): CreatureItem | null {
+  get(id: string, adjustment: Adjustment | null = null): CreatureItem | null {
     const row = this.db.prepare('SELECT item FROM creature WHERE id = ?').get(id) as { item: string } | undefined;
-    return row ? JSON.parse(row.item) : null;
+    if (!row) return null;
+    const item = JSON.parse(row.item) as CreatureItem;
+    return adjustment ? adjustCreature(item, adjustment) : item;
   }
 
   /** Has the icons for what actions cost, as a WOFF2 file. Null until it was downloaded. */

@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join as path } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { CreatureInfo, CreatureLibrary } from '@vtt/shared';
+import { adjustCreature, adjustedLevel, type CreatureInfo, type CreatureLibrary } from '@vtt/shared';
 import { startServer } from '../src/app.ts';
 import { Store } from '../src/db.ts';
 import { convertCreature, type CreatureItem } from '../src/foundry.ts';
@@ -36,6 +36,44 @@ describe('converted creatures', () => {
       { name: 'Grab', cost: '1', traits: [], text: 'The monster grabs.' },
       { name: 'Searing Touch', cost: 'passive', traits: [], text: '[2 actions] It deals 12 damage & may Escape (DC 30).' },
     ]);
+  });
+});
+
+describe('elite and weak creatures', () => {
+  const wyrm = convertCreature(WYRM, () => undefined), scout = convertCreature(SCOUT, () => undefined);
+
+  it('have other numbers', () => {
+    expect(adjustCreature(wyrm, 'elite')).toMatchObject({
+      name: 'Elite Test Wyrm', level: 13, stats: { hp: 260, maxHp: 260, ac: 36, speed: 40, perception: 36, saves: { fort: 7, ref: 9, will: 5 } }, attributes: { dex: 3 },
+      defenses: 'regeneration 10; +1 status to all saves vs. magic', resistances: 'physical 5 (except silver, cold iron)',
+      skills: [{ name: 'Arcana', modifier: null }, { name: 'Stealth (+26 in smoke)', modifier: 22 }],
+      weapons: [{ attack: 9, damage: '2d12+11 piercing plus 1d6 persistent fire plus Grab plus Searing Touch' }],
+      spells: [{ dc: 34, attack: 26, text: 'Elite: 4 more damage, cantrips 2 more damage\n3rd Slow ×2\nCantrips (6th) Shield' }, { name: 'Rituals', dc: null, attack: null, text: '6th Commune' }],
+    });
+    // Not below one hit point.
+    expect(adjustCreature(scout, 'weak')).toMatchObject({ name: 'Weak Cave Scout', level: -2, stats: { hp: 1, maxHp: 1, ac: 14 }, weapons: [{ attack: 5, damage: '1d6-2 piercing' }, {}] });
+    expect(wyrm.stats!.ac).toBe(34);
+  });
+
+  it('have other DCs and a note on damage in descriptions', () => {
+    const text = (...texts: string[]) => adjustCreature({ ...scout, actions: texts.map((t) => ({ name: '', text: t })) }, 'weak').actions!.map((a) => a.text);
+    expect(adjustCreature(wyrm, 'elite').actions![0]!.text).toMatch(/^Elite: 4 more damage\n.*2d6\+3 fire .*DC 34 basic Reflex/);
+    expect(text('It deals 1d6 fire damage (DC 20 basic Reflex save).', 'A DC 5 flat check or DC 20 Will save.', 'Its Strikes deal 1d6 extra damage.'))
+      .toEqual(['Weak: 2 less damage\nIt deals 1d6 fire damage (DC 18 basic Reflex save).', 'A DC 5 flat check or DC 18 Will save.', 'Its Strikes deal 1d6 extra damage.']);
+  });
+
+  it('change damage in all its forms', () => {
+    const damage = (by: 'elite' | 'weak', ...all: string[]) => adjustCreature({ ...scout, weapons: all.map((d) => ({ name: '', attack: null, damage: d })) }, by).weapons!.map((w) => w.damage);
+    expect(damage('elite', '4d8 + 27 piercing', '1d6-2 fire', '3d12+13+2 cold', '1d4–1 acid', '1 piercing', 'Web Trap', '')).toEqual(['4d8+29 piercing', '1d6 fire', '3d12+17 cold', '1d4+1 acid', '3 piercing', 'Web Trap', '']);
+    expect(damage('weak', '2d6+2 fire', '1 piercing', '1d8+1d6+3 cold')).toEqual(['2d6 fire', '1 piercing', '1d8+1d6+1 cold']);
+  });
+
+  it('follow the tables for levels and hit points', () => {
+    expect([-1, 0, 1, 2].map((l) => adjustedLevel(l, 'elite'))).toEqual([1, 2, 2, 3]);
+    expect([-1, 0, 1, 2].map((l) => adjustedLevel(l, 'weak'))).toEqual([-2, -1, -1, 1]);
+    const hp = (by: 'elite' | 'weak', ...levels: number[]) => levels.map((level) => adjustCreature({ ...wyrm, level }, by).stats!.maxHp! - 240);
+    expect(hp('elite', 1, 2, 4, 5, 19, 20)).toEqual([10, 15, 15, 20, 20, 30]);
+    expect(hp('weak', 2, 3, 5, 6, 20, 21)).toEqual([-10, -15, -15, -20, -20, -30]);
   });
 });
 
@@ -85,14 +123,19 @@ describe('the creature library', () => {
     expect(await names('?text=huge+dragon')).toEqual(['Test Wyrm']);
     expect(await names('?text=%25')).toEqual([]);
     expect(await names('?min=-1&max=3')).toEqual(['Cave Scout']);
+    expect((await find('?adjustment=elite')).creatures.map((c) => c.level)).toEqual([1, 13]);
+    expect(await names('?min=13&adjustment=elite')).toEqual(['Test Wyrm']);
+    expect(await names('?min=12&adjustment=weak')).toEqual([]);
 
     const client = await new TestClient(origin, session).connect();
     clients.push(client);
     for (const { id } of (await find()).creatures) {
-      const item = (await (await call(`/${id}`)).json()) as CreatureItem;
-      await client.command({ type: 'prefab.save', prefab: { id: id.replace('.', '-'), kind: 'tokens', light: null, item } });
+      for (const version of ['', 'elite', 'weak']) {
+        const item = (await (await call(`/${id}?adjustment=${version}`)).json()) as CreatureItem;
+        await client.command({ type: 'prefab.save', prefab: { id: id.replace('.', '-') + version, kind: 'tokens', light: null, item } });
+      }
     }
-    expect(client.campaign.prefabs.size).toBe(2);
+    expect([...client.campaign.prefabs.values()].map((p) => p.item.name)).toEqual(['Cave Scout', 'Elite Cave Scout', 'Weak Cave Scout', 'Test Wyrm', 'Elite Test Wyrm', 'Weak Test Wyrm']);
     expect((await call('/nothing')).status).toBe(404);
     expect(readdirSync(path(directory, 'tmp'))).toEqual([]);
   });
