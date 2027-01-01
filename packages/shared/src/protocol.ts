@@ -162,6 +162,30 @@ export function newId(): string {
 
 /** Characters in a note on the map. */
 export const MAX_NOTE = 500;
+/** A creature that can be imported as a prefab. */
+export interface CreatureInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly level: number;
+  readonly source: string;
+}
+/** The creatures this server has downloaded. */
+export interface CreatureLibrary {
+  readonly count: number;
+  /** When they were downloaded, in milliseconds since 1970. */
+  readonly updated: number | null;
+  /** Bytes received so far, or null if no download is going on. */
+  readonly downloading: number | null;
+  /** Why the last download failed. */
+  readonly error: string | null;
+}
+
+/** Of each list of a token, such as its skills. */
+export const MAX_ENTRIES = 50;
+/** Characters in the description of an action or the spells of a tradition. */
+export const MAX_ENTRY_TEXT = 4000;
+/** Characters in a line of a stat block, such as the resistances. */
+export const MAX_LINE = 500;
 /** Points of one permanent drawing. */
 export const MAX_DRAWING_POINTS = 500;
 export const LIGHT_LEVELS: Record<Level, string> = { 2: 'Bright', 1: 'Low light', 0: 'Darkness' };

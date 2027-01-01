@@ -480,12 +480,15 @@ An object may have a private DM note, which the player interface never displays.
 
 ### Stats of tokens
 
-A token can have hit points with a maximum and temporary ones, AC, speed, Perception as a DC, and modifiers for saving throws. All of them are optional and only the DM changes them.
+A token can have hit points with a maximum and temporary ones, AC, speed, Perception, and modifiers for saving throws. All of them are optional and only the DM changes them.
 
 - They are there to be looked up. The program applies no rules to them: it rolls nothing, and speed limits no moves. The exception is damage, which takes temporary hit points first, and healing, which stops at the maximum. Both apply to all selected tokens.
 - Which saving throws are shown follows the rule set. Those of the other one are kept, so switching loses nothing.
 - A token with hit points and a maximum has a health bar. Pointing at it also shows its hit points and AC.
-- Players and spectators see this for party members, and players also for tokens granted to them. For other creatures nothing is shown. Like other hidden things, it is hidden on screen only (section 8).
+- A token can also have attributes, languages, skills with a modifier, actions with a description, weapons with an attack modifier and damage, and items with a quantity. Attributes are written as the rule set does, as scores in D&D and modifiers in Pathfinder, and are not converted. With Pathfinder rules, the remaining fields of its stat blocks are there too: level, traits, senses, other speeds, immunities, weaknesses, resistances, spells, the cost and traits of actions, and the traits of weapons. Like saving throws, they are kept but not shown with other rules. Perception is stored as a DC and shown as a modifier in Pathfinder, as printed there. All these fields are in folded sections of the DM's panel, and the player interface does not show them.
+- Players and spectators see hit points and AC for party members, and players also for tokens granted to them. For other creatures nothing is shown. Like other hidden things, it is hidden on screen only (section 8).
+
+In the Game phase, the selection panel shows a token as a stat block to read. Fields and groups without content are left out, and descriptions of actions unfold with a click. Only what changes during play can be edited: hit points, height, light and the quantities of items. Everything else is edited in the Plan phase, or for prefabs in their panel in both.
 
 ### Prefabs
 
@@ -494,6 +497,16 @@ A prefab is a token or object without a place, kept with the campaign to make co
 - It holds every field of the token or object and the light it carries. Made from a token on the map, it starts with full hit points.
 - A copy is an ordinary token or object. Later changes to the prefab do not reach it, nor the other way round. Copies of tokens are numbered: "Goblin", "Goblin 2".
 - Prefabs are part of the campaign state, so they are sent to all clients, but only the DM's interface shows them. A campaign can have at most 300, because they are stored and sent as a whole with it.
+
+### Importing creatures
+
+With Pathfinder rules, the DM can search creatures by name, trait and level in the Prefabs panel and save one as a prefab.
+
+- The creatures come from the Pathfinder system for Foundry VTT on GitHub, which has a file for each. They belong to Paizo and are not part of this program or its Docker image: the server downloads them when a DM asks for it. All campaigns on the server share them.
+- The download is converted once, and every creature checked against the schema for prefabs. References, rolls and shared texts in descriptions become plain text. Pictures of creatures are not taken over.
+- The font with the icons for one to three actions, reactions and free actions comes with the same download. The icons stand next to the cost of actions and next to weapons. Without the font, there are only the words.
+- They are kept in `creatures.sqlite`, apart from everything else, and left out of backups because they can be downloaded again. If a download fails, the creatures from the one before stay.
+- An imported prefab is an ordinary one. It names the book and its licence, and does not change when the creatures are downloaded again.
 
 ### Notes on the map
 

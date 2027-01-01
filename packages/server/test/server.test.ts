@@ -4,7 +4,7 @@ import { join as path } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import { NO_STATS, damage, packCampaign, packScene, placePrefab, random, sceneChecksum, type Command, type Prefab, type SceneState, type Token, type UploadedImage } from '@vtt/shared';
+import { NO_STATS, damage, packCampaign, packScene, placePrefab, prefabOf, random, sceneChecksum, type Command, type Prefab, type SceneState, type Token, type TokenSheet, type UploadedImage } from '@vtt/shared';
 import { startServer } from '../src/app.ts';
 import { Store } from '../src/db.ts';
 import { TestClient, join } from './client.ts';
@@ -306,6 +306,29 @@ describe('permissions', () => {
     await expect(fly(-1)).rejects.toThrow('not valid');
     await spectator.sync();
     expect(spectator.scene.tokens.get(id)!.elevation).toBe(6);
+  });
+
+  it('keeps attributes, languages, skills, actions, weapons and items of tokens', async () => {
+    const { dm, alice } = await party();
+    const scene = dm.scene.id, { id } = [...dm.scene.tokens.values()][0]!;
+    const sheet: TokenSheet = {
+      attributes: { str: 16, int: -1 }, languages: ['Common', 'Elvish'], skills: [{ name: 'Stealth', modifier: 5 }, { name: '', modifier: null }],
+      actions: [{ name: 'Multiattack', text: 'Two attacks.\nOne with each hand.' }, { name: 'Breath Weapon', text: '', cost: '2', traits: ['arcane', 'fire'] }],
+      weapons: [{ name: 'Longsword', attack: 5, damage: '1d8+3' }, { name: 'Shortbow', attack: 7, damage: '1d6 piercing', ranged: true, traits: ['deadly d10'] }], items: [{ name: 'Torch', quantity: 3 }],
+      level: -1, traits: ['uncommon', 'goblin'], senses: 'darkvision', speeds: 'climb 10 feet', immunities: 'fire', weaknesses: 'cold 5', resistances: 'physical 5 (except silver)',
+      defenses: '+1 status to all saves vs. magic', spells: [{ name: 'Arcane Innate Spells', dc: 17, attack: null, text: '1st fear' }],
+    };
+    const change = (c: object, by = dm) => by.command({ type: 'scene.edit', scene, events: [{ type: 'item.changed', kind: 'tokens', id, change: c }] });
+    await change(sheet);
+    await expect(change(sheet, alice)).rejects.toThrow('Only the DM');
+    for (const bad of [
+      { attributes: { str: 1.5 } }, { attributes: { luck: 1 } }, { languages: [''] }, { skills: [{ name: 'Stealth' }] }, { actions: [{ name: 'x', text: 'x'.repeat(4001) }] }, { actions: [{ name: 'x', text: '', cost: '4' }] }, { level: 1.5 }, { senses: 'x'.repeat(501) },
+      { weapons: [{ name: 'x', attack: 100, damage: '' }] }, { items: [{ name: 'x', quantity: -1 }] }, { items: Array(51).fill({ name: 'x', quantity: 1 }) },
+    ]) await expect(change(bad), JSON.stringify(bad).slice(0, 80)).rejects.toThrow('not valid');
+    await alice.sync();
+    expect(alice.scene.tokens.get(id)).toMatchObject(sheet);
+    expect(store.loadScene(scene)!.scene.tokens.get(id)).toMatchObject(sheet);
+    expect(prefabOf(dm.scene, id)!.item).toMatchObject(sheet);
   });
 
   it('keeps prefabs, which only the DM can change, and places copies of them', async () => {

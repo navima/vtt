@@ -33,7 +33,39 @@ export interface TokenStats {
   readonly saves: Readonly<Partial<Record<Save, number>>>;
 }
 
-export interface Token {
+export type Attribute = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
+
+/** What an action costs in Pathfinder: one to three actions, a reaction or nothing. Passive abilities have no cost. */
+export type ActionCost = '1' | '2' | '3' | 'reaction' | 'free' | 'passive';
+
+/** What else the table may want to look up. The program applies no rules to it either. Missing means that nothing is known. */
+export interface TokenSheet {
+  /** As the rule set writes them: scores in D&D, modifiers in Pathfinder. */
+  readonly attributes?: Readonly<Partial<Record<Attribute, number>>>;
+  readonly languages?: readonly string[];
+  readonly skills?: readonly { readonly name: string; readonly modifier: number | null }[];
+  readonly actions?: readonly { readonly name: string; readonly text: string; readonly cost?: ActionCost; readonly traits?: readonly string[] }[];
+  /** Includes natural ones, such as jaws. The damage may name its type and further effects. */
+  readonly weapons?: readonly { readonly name: string; readonly attack: number | null; readonly damage: string; readonly ranged?: boolean; readonly traits?: readonly string[] }[];
+  readonly items?: readonly { readonly name: string; readonly quantity: number }[];
+  // The rest of a stat block in Pathfinder. Kept, but not shown, with other rules.
+  readonly level?: number | null;
+  /** The book it is from, and its licence. */
+  readonly source?: string;
+  /** Includes the size, and the rarity unless it is common. */
+  readonly traits?: readonly string[];
+  readonly senses?: string;
+  /** Besides the one on land, such as "fly 40 feet". */
+  readonly speeds?: string;
+  readonly immunities?: string;
+  readonly weaknesses?: string;
+  readonly resistances?: string;
+  /** What applies to AC, saving throws and hit points, such as "+1 status to all saves vs. magic". */
+  readonly defenses?: string;
+  readonly spells?: readonly { readonly name: string; readonly dc: number | null; readonly attack: number | null; readonly text: string }[];
+}
+
+export interface Token extends TokenSheet {
   readonly id: string;
   readonly name: string;
   readonly x: number;

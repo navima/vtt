@@ -60,7 +60,7 @@ async function prepare(h: Host) {
   const token = [...dm.scene.tokens.values()][0]!;
   const seat = [...dm.campaign.seats.values()].find((s) => s.name === 'Alice')!;
   await dm.command({ type: 'token.grant', token: token.id, seats: [seat.id] });
-  await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: [{ type: 'item.changed', kind: 'tokens', id: token.id, change: { image: image.id } }] });
+  await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: [{ type: 'item.changed', kind: 'tokens', id: token.id, change: { image: image.id, languages: ['Common'], items: [{ name: 'Rope', quantity: 2 }] } }] });
   await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: [{ type: 'items.added', kind: 'notes', items: [{ id: 'n1', x: 3.2, y: 4.7, text: 'Lock: DC 15' }] }] });
   await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: [{ type: 'terrain.painted', level: 2, runs: [[3, 4, 5]] }, { type: 'ground.painted', height: -1.5, runs: [[3, 5, 2]] }] });
   const artist = await enter(h, alice);
@@ -183,7 +183,7 @@ it('refuses damaged and manipulated files without leaving anything behind', asyn
     'not a zip': Buffer.from('hello'),
     truncated: file.subarray(0, file.length / 2),
     'other zip': await zip(new Map([['readme.txt', Buffer.from('hi')]])),
-    'newer version': await zip(manifest((m) => (m.version = 7))),
+    'newer version': await zip(manifest((m) => (m.version = 8))),
     'image path': await zip(manifest((m) => (m.assets[0].id = '../../evil'))),
     'no DM': await zip(manifest((m) => (m.campaign.seats = m.campaign.seats.filter((s: any) => s.role !== 'dm')))),
     'missing map': await zip(manifest((m) => (m.assets = m.assets.filter((a: any) => a.kind !== 'map')))),

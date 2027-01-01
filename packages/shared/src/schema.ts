@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { GROUND_STEP, MAX_GROUND, MAX_GROUND_RUNS } from './elevation.ts';
 import { MAX_CELLS } from './layout.ts';
-import { MAX_CORNERS, MAX_DRAWING_POINTS, MAX_NOTE, type ClientMessage, type Command, type UploadedImage, type WireCampaign, type WireScene } from './protocol.ts';
+import { MAX_CORNERS, MAX_DRAWING_POINTS, MAX_ENTRIES, MAX_ENTRY_TEXT, MAX_LINE, MAX_NOTE, type ClientMessage, type Command, type UploadedImage, type WireCampaign, type WireScene } from './protocol.ts';
 import { MAX_TERRAIN_RUNS } from './terrain.ts';
-import type { Drawing, Grid, GroundRun, InitiativeEntry, Light, MapImage, MapObject, Note, Prefab, SceneEdit, Seat, TerrainRun, Token, TokenStats, Wall } from './types.ts';
+import type { Drawing, Grid, GroundRun, InitiativeEntry, Light, MapImage, MapObject, Note, Prefab, SceneEdit, Seat, TerrainRun, Token, TokenSheet, TokenStats, Wall } from './types.ts';
 
 /** Checks everything a client sends, and campaigns that are imported. Only the server needs this, so it is not part of the index. */
 
@@ -41,9 +41,26 @@ const stats = z.strictObject({
   hp: count.nullable(), maxHp: count.min(1).nullable(), tempHp: count, ac: count.nullable(), speed: count.nullable(), perception: count.nullable(),
   saves: z.strictObject({ str: modifier, dex: modifier, con: modifier, int: modifier, wis: modifier, cha: modifier, fort: modifier, ref: modifier, will: modifier }),
 }) satisfies z.ZodType<TokenStats>;
+const entries = <T extends z.ZodRawShape>(shape: T) => list(z.strictObject(shape), MAX_ENTRIES).optional();
+const names = list(title, MAX_ENTRIES).optional();
+const line = z.string().trim().max(MAX_LINE);
+const text = z.string().max(MAX_ENTRY_TEXT);
+const sheet = {
+  attributes: z.strictObject({ str: modifier, dex: modifier, con: modifier, int: modifier, wis: modifier, cha: modifier }).optional(),
+  languages: names,
+  skills: entries({ name, modifier: modifier.unwrap().nullable() }),
+  actions: entries({ name, text, cost: z.enum(['1', '2', '3', 'reaction', 'free', 'passive']).optional(), traits: names }),
+  weapons: entries({ name, attack: modifier.unwrap().nullable(), damage: line, ranged: z.boolean().optional(), traits: names }),
+  items: entries({ name, quantity: count }),
+  level: modifier.unwrap().nullable().optional(),
+  source: line.optional(),
+  traits: names,
+  senses: line.optional(), speeds: line.optional(), immunities: line.optional(), weaknesses: line.optional(), resistances: line.optional(), defenses: line.optional(),
+  spells: entries({ name, dc: count.nullable(), attack: modifier.unwrap().nullable(), text }),
+} satisfies Record<keyof TokenSheet, z.ZodType>;
 const token = z.strictObject({
   id, name, x: place, y: place, size, rotation, image, viewer: z.boolean(), sight: reach.nullable(), darkvision: reach.nullable(),
-  lowLight: z.boolean(), hidden: z.boolean(), elevation, stats: stats.optional(),
+  lowLight: z.boolean(), hidden: z.boolean(), elevation, stats: stats.optional(), ...sheet,
 }) satisfies z.ZodType<Token>;
 const object = z.strictObject({
   id, name, x: place, y: place, size, rotation, image, note: z.string().max(4000), hidden: z.boolean(),
@@ -53,8 +70,9 @@ const light = z.strictObject({
 }) satisfies z.ZodType<Light>;
 const placeless = { id: true, x: true, y: true } as const;
 const carried = light.pick({ bright: true, low: true, on: true }).nullable();
+export const tokenPrefabSchema = token.omit(placeless);
 const prefab = z.discriminatedUnion('kind', [
-  z.strictObject({ id, light: carried, kind: z.literal('tokens'), item: token.omit(placeless) }),
+  z.strictObject({ id, light: carried, kind: z.literal('tokens'), item: tokenPrefabSchema }),
   z.strictObject({ id, light: carried, kind: z.literal('objects'), item: object.omit(placeless) }),
 ]) satisfies z.ZodType<Prefab>;
 /** Without visible text, a note could not be found again. */
@@ -149,12 +167,12 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
 // ---- Exported campaigns ----
 
 /** The version goes up when older programs could no longer read the files. */
-export const CAMPAIGN_FORMAT = { format: 'vtt-campaign', version: 6 } as const;
+export const CAMPAIGN_FORMAT = { format: 'vtt-campaign', version: 7 } as const;
 
 export interface CampaignFile {
   format: typeof CAMPAIGN_FORMAT.format;
-  /** Version 1 had no notes, version 2 no permanent drawings, version 3 no terrain, version 4 no elevation, version 5 no stats and prefabs. */
-  version: 1 | 2 | 3 | 4 | 5 | typeof CAMPAIGN_FORMAT.version;
+  /** Version 1 had no notes, version 2 no permanent drawings, version 3 no terrain, version 4 no elevation, version 5 no stats and prefabs, version 6 no attributes, languages, skills, actions, weapons, items and the other fields of stat blocks. */
+  version: 1 | 2 | 3 | 4 | 5 | 6 | typeof CAMPAIGN_FORMAT.version;
   campaign: WireCampaign;
   assets: readonly UploadedImage[];
 }
@@ -179,7 +197,7 @@ const storedDrawing = drawing.extend({ points: z.array(z.number()).min(4).max(2 
 
 export const campaignFileSchema = z.strictObject({
   format: z.literal(CAMPAIGN_FORMAT.format),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(CAMPAIGN_FORMAT.version)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(CAMPAIGN_FORMAT.version)]),
   campaign: z.strictObject({
     // Names given on the command line can be longer than the 80 characters allowed elsewhere.
     id, name: z.string().trim().min(1), activeScene: id, nextScene: id.nullable(), ruleSet, playerMovement: z.boolean(),

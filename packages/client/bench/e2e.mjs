@@ -1,9 +1,11 @@
 // One session with a DM, a player and a spectator in separate browsers, against the real server.
+import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 import sharp from 'sharp';
+import { creatureArchive } from '../../server/test/creatures.ts';
 import { startServer } from '../../server/src/app.ts';
 import { Store } from '../../server/src/db.ts';
 
@@ -18,7 +20,10 @@ for (const [name, colour, w, h] of [['Forest', '#4c7a45', 2000, 1400], ['Crypt',
 }
 let store = new Store(join(data, 'db'));
 const campaign = store.createCampaign('E2E');
-const options = { client: resolve('dist'), host: '127.0.0.1' };
+const creatureZip = await creatureArchive();
+const creatureHost = createServer((_, response) => response.end(creatureZip)).listen(0, '127.0.0.1');
+await new Promise((done) => creatureHost.once('listening', done));
+const options = { client: resolve('dist'), host: '127.0.0.1', creatureSource: `http://127.0.0.1:${creatureHost.address().port}/` };
 let server = await startServer({ ...options, store, port: 0 });
 const { port } = server;
 const origin = `http://127.0.0.1:${port}`;
@@ -567,6 +572,56 @@ try {
   await enter('Maximum', '20');
   await enter('AC', '16');
   await enter('Dex', '3');
+  const unfold = (title) => dm.locator('summary', { hasText: title }).click();
+  for (const title of ['Attributes', 'Languages', 'Skills', 'Actions', 'Weapons', 'Items']) await unfold(title);
+  await enter('Strength', '14');
+  await enter('Languages', 'Common, , Elvish');
+  for (const [add, fields] of [
+    ['Add skill', [['Skill name', 'Stealth'], ['Skill modifier', '5']]], ['Add weapon', [['Weapon name', 'Bow'], ['Attack modifier', '6'], ['Weapon damage', '1d8+3']]],
+    ['Add item', [['Item name', 'Rope'], ['Item quantity', '2']]],
+  ]) {
+    await button(dm, add).click();
+    check(`"${add}" goes on to the name`, await dm.evaluate((label) => document.activeElement.getAttribute('aria-label') === label, fields[0][0]));
+    for (const [label, value] of fields) await enter(label, value);
+  }
+  await button(dm, 'Add action').click();
+  await dm.getByLabel('Action name').fill('Dash');
+  await dm.getByLabel('Action description').fill('Moves again.');
+  await button(dm, 'Add action').click();
+  await dm.getByRole('button', { name: 'Remove action' }).last().click();
+  const miraSheet = () => { const { attributes, languages, skills, actions, weapons, items } = [...game.scene.tokens.values()].find((t) => t.name === 'Mira'); return JSON.stringify([attributes, languages, skills, actions, weapons, items]); };
+  await until('attributes, languages, skills, actions, weapons and items are saved', player, `(${miraSheet})() === ${JSON.stringify(JSON.stringify([{ str: 14 }, ['Common', 'Elvish'], [{ name: 'Stealth', modifier: 5 }], [{ name: 'Dash', text: 'Moves again.' }], [{ name: 'Bow', attack: 6, damage: '1d8+3' }], [{ name: 'Rope', quantity: 2 }]]))}`);
+  await shot(dm, 'e2e-9-sheet');
+  const setRules = (ruleSet) => dm.evaluate((ruleSet) => game.edit({ type: 'scene.changed', change: { ruleSet } }), ruleSet);
+  check('fields of Pathfinder stat blocks are left out with other rules', (await dm.getByLabel('Action cost').count()) === 0 && (await dm.locator('summary', { hasText: 'Defenses' }).count()) === 0);
+  await setRules('pf2e');
+  for (const title of ['Details', 'Defenses', 'Spells']) await unfold(title);
+  for (const [label, value] of [['Perception', '7'], ['Level', '-1'], ['Traits', 'uncommon, elf'], ['Senses', 'low-light vision'], ['Resistances', 'fire 5'], ['Weapon traits', 'deadly d10']]) await enter(label, value);
+  await dm.getByLabel('Action cost').selectOption('2');
+  await dm.getByLabel('Melee or ranged').selectOption('ranged');
+  await button(dm, 'Add spellcasting').click();
+  await enter('Spellcasting name', 'Arcane Innate Spells');
+  await enter('Spell DC', '17');
+  const miraBlock = () => { const { stats, level, traits, senses, resistances, actions, weapons, spells } = [...game.scene.tokens.values()].find((t) => t.name === 'Mira'); return [stats.perception, level, traits, senses, resistances, actions[0].cost, weapons[0].ranged, weapons[0].traits, spells[0].dc].join('|'); };
+  await until('and saved with Pathfinder rules, Perception as a DC', player, `(${miraBlock})() === '17|-1|uncommon,elf|low-light vision|fire 5|2|true|deadly d10|17'`);
+  await shot(dm, 'e2e-9-sheet-pf2e');
+  await dm.evaluate(() => document.activeElement.blur());
+  await button(dm, 'Game').click();
+  await until('the game phase condenses the token to what is known', dm, () => { const t = (document.querySelector('.block')?.textContent ?? '').replaceAll('\u00a0', ' '); return ['Level -1', 'elf', 'Stealth +5', 'fire 5', 'Bow', 'Dash', 'DC 17'].every((w) => t.includes(w)) && !/Immunities|Weaknesses|Other speeds/.test(t); });
+  const selection = dm.getByRole('region', { name: 'Selection' });
+  const editable = await selection.locator('input, select, textarea').evaluateAll((all) => all.map((e) => e.getAttribute('aria-label')));
+  check('and leaves only what changes during play to edit', editable.join() === 'Amount of damage or healing,Hit points,Temporary,Quantity of Rope,Height above the ground,Bright radius,Low-light radius', editable);
+  check('descriptions are folded', !(await dm.getByText('Moves again.').isVisible()));
+  await dm.getByText('Dash').click();
+  check('until they are clicked', await dm.getByText('Moves again.').isVisible());
+  await enter('Quantity of Rope', '1');
+  await until('quantities can change', player, () => [...game.scene.tokens.values()].find((t) => t.name === 'Mira').items[0].quantity === 1);
+  await shot(dm, 'e2e-9-stat-block');
+  await dm.evaluate(() => document.activeElement.blur());
+  await button(dm, 'Plan').click();
+  for (const title of ['Details', 'Defenses', 'Spells']) await unfold(title);
+  await setRules(null);
+  for (const title of ['Attributes', 'Languages', 'Skills', 'Actions', 'Weapons', 'Items']) await unfold(title);
   await dm.getByLabel('Amount of damage or healing').fill('8');
   await dm.getByLabel('Amount of damage or healing').press('Enter');
   const miraStats = () => { const { hp, maxHp, ac, saves } = [...game.scene.tokens.values()].find((t) => t.name === 'Mira').stats ?? {}; return `${hp} ${maxHp} ${ac} ${saves?.dex}`; };
@@ -589,6 +644,29 @@ try {
   await until('a prefab is made', dm, () => [...game.campaign.prefabs.values()].some((p) => p.item.name === 'Goblin' && p.item.stats?.hp === 7 && p.item.stats.ac === 15));
   await shot(dm, 'e2e-9-prefab-edit');
   await prefabs.getByRole('button', { name: '‹ Prefabs' }).click();
+  // Creatures: downloaded once, then imported as prefabs
+  check('creatures are for Pathfinder only', (await button(dm, 'Import creature…').count()) === 0);
+  await setRules('pf2e');
+  await button(dm, 'Import creature…').click();
+  await button(dm, 'Download').click();
+  await until('creatures are downloaded', dm, () => document.querySelectorAll('dialog li button').length === 2);
+  await dm.getByLabel('Lowest level').fill('1');
+  await until('and found by level', dm, () => { const all = [...document.querySelectorAll('dialog li button')]; return all.length === 1 && all[0].textContent.includes('Test Wyrm'); });
+  await dm.getByLabel('Lowest level').fill('');
+  await dm.getByLabel('Name or traits').fill('humanoid cave');
+  await until('by name and trait', dm, () => { const all = [...document.querySelectorAll('dialog li button')]; return all.length === 1 && all[0].textContent.includes('Cave Scout'); });
+  await shot(dm, 'e2e-9-creatures');
+  await button(dm, /Cave Scout/).click();
+  await until('and imported as a prefab', dm, () => !document.querySelector('dialog') && [...game.campaign.prefabs.values()].some((p) => p.item.name === 'Cave Scout' && p.item.stats.ac === 16 && p.item.weapons.length === 2));
+  for (const title of ['Actions', 'Weapons']) await unfold(title);
+  await until('the icons of actions are there without reloading', dm, () => [...document.querySelectorAll('.action-icon')].map((i) => i.textContent).join('') === 'r11' && document.fonts.check("20px 'Action icons'"));
+  await prefabs.getByLabel('Action cost').selectOption('2');
+  await until('and follow the cost', dm, () => document.querySelector('.action-icon').textContent === '2');
+  await shot(dm, 'e2e-9-creature-prefab');
+  for (const title of ['Actions', 'Weapons']) await unfold(title);
+  await button(dm, 'Delete').last().click();
+  await until('and deleted again', dm, () => game.campaign.prefabs.size === 1);
+  await setRules(null);
   const goblins = () => [...game.scene.tokens.values()].filter((t) => t.name.startsWith('Goblin'));
   const card = prefabs.getByRole('button', { name: /^Goblin/ });
   const carry = async (x, y) => {

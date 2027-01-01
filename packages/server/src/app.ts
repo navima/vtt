@@ -10,6 +10,7 @@ import type { Membership } from '@vtt/shared';
 import { MAX_ARCHIVE_BYTES, exportCampaign, importCampaign } from './archive.ts';
 import { Assets, MAX_UPLOAD_BYTES } from './assets.ts';
 import { Rejection } from './commands.ts';
+import { Creatures } from './creatures.ts';
 import type { Login, Store } from './db.ts';
 import { Room } from './room.ts';
 
@@ -25,6 +26,8 @@ export interface Options {
   address?: string;
   /** Signs in as the DM of every campaign. Without it, only DM links do. */
   dmPassword?: string;
+  /** Where creatures are downloaded from, if not from the usual place. */
+  creatureSource?: string;
 }
 
 const MAX_MESSAGE_BYTES = 1024 * 1024;
@@ -42,10 +45,11 @@ function cookies(request: IncomingMessage): Map<string, string> {
   }));
 }
 
-export async function startServer({ store, client, port, host, publicUrl, address, dmPassword }: Options) {
+export async function startServer({ store, client, port, host, publicUrl, address, dmPassword, creatureSource }: Options) {
   const rooms = new Map<string, Room>();
   const assets = new Assets(store.directory);
   await assets.prepare();
+  const creatures = new Creatures(store.directory, assets, creatureSource);
 
   const app = fastify({ bodyLimit: MAX_UPLOAD_BYTES, logger: false });
   // Uploads are streamed to disk instead of being collected in memory.
@@ -166,6 +170,34 @@ export async function startServer({ store, client, port, host, publicUrl, addres
     return image;
   });
 
+  app.get('/api/campaigns/:campaign/creatures', async (request, reply) => {
+    if (!requireDm(request, reply)) return reply;
+    const { text, min, max } = request.query as Record<string, unknown>;
+    const level = (value: unknown, otherwise: number) => (typeof value === 'string' && /^-?\d{1,3}$/.test(value) ? Number(value) : otherwise);
+    return reply.header('Cache-Control', 'no-store').send({
+      library: creatures.library(), ...creatures.search(typeof text === 'string' ? text.slice(0, 200) : '', level(min, -999), level(max, 999)),
+    });
+  });
+
+  app.get('/api/campaigns/:campaign/creatures/:id', async (request, reply) => {
+    if (!requireDm(request, reply)) return reply;
+    const creature = creatures.get((request.params as { id: string }).id);
+    return creature ?? reply.code(404).send({ error: 'This creature is no longer there. Search again.' });
+  });
+
+  app.get('/api/campaigns/:campaign/action-font', async (request, reply) => {
+    if (!requireDm(request, reply)) return reply;
+    const font = creatures.actionFont();
+    reply.header('Cache-Control', 'no-store');
+    return font ? reply.type('font/woff2').send(font) : reply.code(204).send();
+  });
+
+  app.post('/api/campaigns/:campaign/creatures', { bodyLimit: 1024 }, async (request, reply) => {
+    if (!requireDm(request, reply)) return reply;
+    creatures.update();
+    return creatures.library();
+  });
+
   app.get('/api/campaigns/:campaign/export', { exposeHeadRoute: false }, async (request, reply) => {
     const campaign = requireDm(request, reply);
     if (!campaign) return reply;
@@ -230,6 +262,7 @@ export async function startServer({ store, client, port, host, publicUrl, addres
       rooms.clear();
       for (const ws of sockets.clients) ws.terminate();
       await app.close();
+      await creatures.close();
       store.close();
     },
   };

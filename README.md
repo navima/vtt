@@ -61,6 +61,8 @@ In both cases, start the server with `VTT_PUBLIC_URL` set to the public address 
 npm start -- backup path/to/empty/directory
 ```
 
+Imported prefabs are included, but not the downloaded creatures, which can be downloaded again.
+
 This also works while the server runs. To restore, stop the server and use the copy as the data directory. With Docker, run `docker exec vtt node packages/server/src/main.ts backup /data/backup-1`, then `docker cp vtt:/data/backup-1 .`.
 
 ### Moving a campaign
@@ -78,14 +80,14 @@ Tools are in the bar on the left: first those for looking and showing, below the
 1. **People:** enter a player's name and send them the link that appears. Create a link for spectators if you want any.
 2. **Scene:** choose "New from image…". Set the cell size and offset until the grid matches the picture, then the ambient light.
 3. Draw the **walls** (W) from corner to corner. Doors and windows are types of wall. Corners snap to the grid and to other walls; turn off Snap, or hold Alt, to place them freely.
-4. Place **tokens** (T). For each character, turn on "Party member", set its senses and choose who may move it. Hit points, AC, speed, Perception and saving throws are optional. With a maximum of hit points, a token gets a health bar. Players see the bar, hit points and AC of party members and of tokens they may move, not of other creatures.
-5. Place **lights** (L) and **objects** (O). Objects start hidden; press H to reveal them. For creatures and things you need more than once, open the **prefabs** (B): make a token or object there, or select one on the map and save it from that panel, then drag its picture onto the map as often as you like. Prefabs belong to the campaign, so they are there on every scene.
+4. Place **tokens** (T). For each character, turn on "Party member", set its senses and choose who may move it. Hit points, AC, speed, Perception and saving throws are optional, and so are the attributes, languages, skills, actions, weapons and items in the sections below them. With Pathfinder rules, there are fields for everything in a stat block. Only you see these sections. With a maximum of hit points, a token gets a health bar. Players see the bar, hit points and AC of party members and of tokens they may move, not of other creatures.
+5. Place **lights** (L) and **objects** (O). Objects start hidden; press H to reveal them. For creatures and things you need more than once, open the **prefabs** (B): make a token or object there, or select one on the map and save it from that panel, then drag its picture onto the map as often as you like. Prefabs belong to the campaign, so they are there on every scene. With Pathfinder rules, **Import creature…** in that panel searches over 6,000 published creatures by name, trait and level. The server downloads them from GitHub the first time, about 140 MB, together with the icons for actions and reactions.
 6. Write **notes** (A) on the map, such as the DC of a lock or trap. Players never see them. Drag a note to move it, click it to change the text.
 7. Mark difficult **terrain** (G) with the brush, or as an area from corner to corner. Players see it where they have explored.
 8. Set the **elevation** (Z) of hills, balconies and pits, in cells. Creatures cannot see onto ground as high as their eyes or higher, or past it, and light does not reach it either. For creatures that fly, set "Height above the ground" after selecting the token.
 9. Press **Activate** to take everyone there. Party tokens can come along to the arrival point.
 
-Once everything is ready, switch from **Plan** to **Game** at the top. This hides what is only needed to prepare: the wall, terrain, elevation and object tools with their keys, the Campaign panel, and settings such as the grid, scene details, token senses and who moves a token. It also protects walls and windows: they cannot be selected or erased, and doors cannot be deleted. Doors, tokens, hit points, lights, notes, prefabs and activating scenes work as before. Players do not notice the switch, and each campaign remembers it in your browser.
+Once everything is ready, switch from **Plan** to **Game** at the top. This hides what is only needed to prepare: the wall, terrain, elevation and object tools with their keys, the Campaign panel, and settings such as the grid, scene details, token senses and who moves a token. A selected token becomes a compact stat block without empty fields, where only hit points, item quantities, height and light can be changed; click an action to read its description. It also protects walls and windows: they cannot be selected or erased, and doors cannot be deleted. Doors, tokens, hit points, lights, notes, prefabs and activating scenes work as before. Players do not notice the switch, and each campaign remembers it in your browser.
 
 Players do not see what you do on a scene that is not active. "Player view" shows you what they see.
 

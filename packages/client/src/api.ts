@@ -1,4 +1,4 @@
-import type { Membership, UploadedImage } from '@vtt/shared';
+import type { CreatureInfo, CreatureLibrary, Membership, Token, UploadedImage } from '@vtt/shared';
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
@@ -23,6 +23,19 @@ export const upload = (campaign: string, kind: UploadedImage['kind'], file: File
   call<UploadedImage>(`/api/campaigns/${campaign}/assets?kind=${kind}&name=${encodeURIComponent(baseName(file.name))}`, {
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
   });
+
+export function findCreatures(campaign: string, text: string, min: number | null, max: number | null) {
+  const query = new URLSearchParams({ text, ...(min != null && { min: String(min) }), ...(max != null && { max: String(max) }) });
+  return call<{ library: CreatureLibrary; creatures: CreatureInfo[]; found: number }>(`/api/campaigns/${campaign}/creatures?${query}`);
+}
+export const creature = (campaign: string, id: string) => call<Omit<Token, 'id' | 'x' | 'y'>>(`/api/campaigns/${campaign}/creatures/${encodeURIComponent(id)}`);
+/** Null if the server has not downloaded it. */
+export async function actionFont(campaign: string): Promise<ArrayBuffer | null> {
+  const response = await fetch(`/api/campaigns/${campaign}/action-font`);
+  return response.status === 200 ? response.arrayBuffer() : null;
+}
+/** Starts the download, and does not wait for its end. */
+export const updateCreatures = (campaign: string) => call<CreatureLibrary>(`/api/campaigns/${campaign}/creatures`, { method: 'POST' });
 
 export const exportUrl = (campaign: string) => `/api/campaigns/${campaign}/export`;
 export const importCampaign = (file: File) =>

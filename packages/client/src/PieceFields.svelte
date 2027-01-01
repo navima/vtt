@@ -6,6 +6,8 @@
   import Icon from './Icon.svelte';
   import ImagePicker from './ImagePicker.svelte';
   import LightFields from './LightFields.svelte';
+  import SheetFields from './SheetFields.svelte';
+  import StatBlock from './StatBlock.svelte';
   import StatFields from './StatFields.svelte';
 
   type Placeless<T> = Omit<T, 'id' | 'x' | 'y'>;
@@ -18,7 +20,7 @@
     light: Shine | null;
     rules: RuleSet;
     grid: Grid;
-    /** Leaves out what is only needed to prepare the game. */
+    /** Leaves out what is only needed to prepare the game, and shows tokens as a stat block to read. */
     playing?: boolean;
     ontoken: (change: Partial<Placeless<Token>>) => void;
     onobject: (change: Partial<Placeless<MapObject>>) => void;
@@ -36,6 +38,7 @@
   const uid = $props.id();
   let picking = $state(false);
 
+  const reading = $derived(playing && !!token);
   const piece = $derived((token ?? object)!);
   const change = (c: Partial<Pick<Token, 'name' | 'size' | 'rotation' | 'image'>>) => (token ? ontoken(c) : onobject(c));
   const mode = (v: number | null) => (v === null ? 'all' : v === 0 ? 'none' : 'some');
@@ -53,16 +56,26 @@
 {/snippet}
 
 <div class="row">
-  <button class="picture" title="Change the picture" aria-label="Change the picture" onclick={() => (picking = true)}><img src={pictureUrl(token ? 'tokens' : 'objects', piece.image, piece.name)} alt="" /></button>
-  <input class="grow name" aria-label="Name" placeholder="Name" value={piece.name} maxlength="80" onchange={(e) => change({ name: e.currentTarget.value.trim() })} />
+  {#if reading}
+    <img class="portrait" src={pictureUrl('tokens', piece.image, piece.name)} alt="" />
+    <h2 class="grow title">{piece.name || 'Unnamed'}</h2>
+  {:else}
+    <button class="picture" title="Change the picture" aria-label="Change the picture" onclick={() => (picking = true)}><img src={pictureUrl(token ? 'tokens' : 'objects', piece.image, piece.name)} alt="" /></button>
+    <input class="grow name" aria-label="Name" placeholder="Name" value={piece.name} maxlength="80" onchange={(e) => change({ name: e.currentTarget.value.trim() })} />
+  {/if}
   {@render badge?.()}
 </div>
 {@render top?.()}
-{#if token}<StatFields stats={token.stats} {rules} unit={grid.unit} onchange={(stats) => ontoken({ stats })} />{/if}
+{#if token}
+  <StatFields {playing} stats={token.stats} {rules} unit={grid.unit} onchange={(stats) => ontoken({ stats })} />
+  {#if playing}<StatBlock {campaign} {token} {rules} onchange={ontoken} />{:else}<SheetFields {campaign} {token} {rules} onchange={ontoken} />{/if}
+{/if}
 <hr />
 <div class="numbers">
-  <label title="In cells">Size<input class="num" type="number" min="0.25" max="20" step="any" value={piece.size} onchange={(e) => number(e, piece.size, (size) => change({ size }))} /></label>
-  <label title="In degrees (Q, E)">Rotation<input class="num" type="number" min="-360" max="360" step="any" value={piece.rotation} onchange={(e) => number(e, piece.rotation, (rotation) => change({ rotation }))} /></label>
+  {#if !reading}
+    <label title="In cells">Size<input class="num" type="number" min="0.25" max="20" step="any" value={piece.size} onchange={(e) => number(e, piece.size, (size) => change({ size }))} /></label>
+    <label title="In degrees (Q, E)">Rotation<input class="num" type="number" min="-360" max="360" step="any" value={piece.rotation} onchange={(e) => number(e, piece.rotation, (rotation) => change({ rotation }))} /></label>
+  {/if}
   {#if token}
     <label title="Height above the ground. {cellsHint}. For creatures that fly or climb. They look, and carry lights, from this height plus their size.">Height<input class="num" type="number" aria-label="Height above the ground" min="0" max="1000" step="any" value={token.elevation ?? 0} onchange={(e) => number(e, token.elevation ?? 0, (elevation) => ontoken({ elevation }))} /></label>
   {/if}
@@ -92,6 +105,8 @@
 <style>
   .picture { flex: none; width: 40px; height: 40px; padding: 2px; }
   .picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .portrait { flex: none; width: 36px; height: 36px; object-fit: contain; }
+  .title { font-size: 15px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   .name { font-weight: 600; }
   .lit { color: #ffb04a; }
   .range { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 6px; align-items: center; }

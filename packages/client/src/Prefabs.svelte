@@ -1,6 +1,7 @@
 <script lang="ts">
   import { newId, statsSummary, type CampaignState, type ItemKind, type Point, type Prefab, type RuleSet, type SceneState } from '@vtt/shared';
   import { pictureUrl } from './art';
+  import CreaturePicker from './CreaturePicker.svelte';
   import type { OnlineGame } from './online';
   import PieceFields from './PieceFields.svelte';
   import type { MapView } from './view';
@@ -24,6 +25,7 @@
   const SLOP = 6;
 
   let search = $state('');
+  let importing = $state(false);
   /** Kept here while editing, so that quick changes do not wait for the server's answer to the one before. */
   let edited = $state.raw<Prefab | null>(null);
   let drag = $state.raw<{ prefab: Prefab; pointer: number; from: Point; x: number; y: number; moving: boolean; drop: ReturnType<MapView['dropAt']> } | null>(null);
@@ -110,6 +112,7 @@
       <button onclick={() => add('objects')}>New object</button>
     </div>
   {/if}
+  {#if rules === 'pf2e'}<button title="Search the creatures of Pathfinder" onclick={() => (importing = true)}>Import creature…</button>{/if}
   {#if selected && !playing}<button class="clip" title="Keep a copy of the selection, to place it again on any scene" onclick={() => onsave(selected.id)}>Save "{selected.name || 'Unnamed'}" as prefab</button>{/if}
   {#if campaign.prefabs.size}
     <input type="search" placeholder="Search" aria-label="Search prefabs" bind:value={search} />
@@ -134,6 +137,10 @@
     {/if}
   {/each}
   {#if campaign.prefabs.size && !found.length}<p class="muted">Nothing found.</p>{/if}
+{/if}
+
+{#if importing}
+  <CreaturePicker campaign={campaign.id} onclose={() => (importing = false)} onpick={(item) => save({ id: newId(), light: null, kind: 'tokens', item })} />
 {/if}
 
 {#if drag?.moving}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { GROUND_STEP, MAX_GROUND, TERRAIN, newId, nextName, placePrefab, prefabOf, type Point, type Prefab, type TerrainLevel, type Wall } from '@vtt/shared';
+  import { GROUND_STEP, MAX_GROUND, TERRAIN, effectiveRuleSet, newId, nextName, placePrefab, prefabOf, type Point, type Prefab, type TerrainLevel, type Wall } from '@vtt/shared';
   import { onMount, tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import Campaign from './Campaign.svelte';
@@ -358,12 +358,12 @@
                   {#if panel === 'selection' && deletable}<button class="quiet danger" title="Delete (Del)" aria-label="Delete" onclick={() => view!.deleteSelection()}><Icon name="trash" size={16} /></button>{/if}
                   <button class="quiet" title="Close" aria-label="Close {label.toLowerCase()}" onclick={() => closePanel(panel)}><Icon name="close" size={16} /></button></header>
                 {#if panel === 'selection'}
-                  <Inspector {game} {view} {playing} {written} onwritten={() => (written = '')} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} />
+                  <Inspector {game} {view} {playing} {written} onwritten={() => (written = '')} campaign={s.campaign} scene={s.scene} rules={effectiveRuleSet(s.campaign, s.scene)} selection={s.selection} />
                 {:else if panel === 'initiative'}<Initiative {game} campaign={s.campaign} scene={s.scene} selection={s.selection} {dm} />
                 {:else if panel === 'scene'}<Scenes {game} {playing} campaign={s.campaign} scene={s.scene} placing={s.tool === 'arrival'} onplacearrival={() => setTool('arrival')} />
                 {:else if panel === 'campaign'}<Campaign {game} campaign={s.campaign} />
                 {:else if panel === 'people'}<People {game} campaign={s.campaign} presence={s.presence} />
-                {:else}<Prefabs {game} {view} {playing} campaign={s.campaign} scene={s.scene} rules={game.rules} selection={s.selection} onsave={savePrefab} onplace={placeCopy} />{/if}
+                {:else}<Prefabs {game} {view} {playing} campaign={s.campaign} scene={s.scene} rules={effectiveRuleSet(s.campaign, s.scene)} selection={s.selection} onsave={savePrefab} onplace={placeCopy} />{/if}
               </section>
             {/each}
           </div>

@@ -14,4 +14,7 @@ export function optionalNumber(e: Input, old: number | null, use: (v: number | n
   else use(Number.isNaN(v) ? null : v);
 }
 
+/** As modifiers are written. */
+export const signed = (n: number) => (n < 0 ? String(n) : `+${n}`);
+
 export const RULES_HINT = 'Darkvision distances are not converted. Check them on your tokens.';

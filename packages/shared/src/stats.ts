@@ -1,4 +1,4 @@
-import type { CampaignState, Role, RuleSet, Save, Token, TokenStats } from './types.ts';
+import type { Attribute, CampaignState, Role, RuleSet, Save, Token, TokenStats } from './types.ts';
 
 export const NO_STATS: TokenStats = { hp: null, maxHp: null, tempHp: 0, ac: null, speed: null, perception: null, saves: {} };
 
@@ -6,6 +6,11 @@ export const SAVES: Record<RuleSet, readonly (readonly [Save, string])[]> = {
   dnd5e: [['str', 'Str'], ['dex', 'Dex'], ['con', 'Con'], ['int', 'Int'], ['wis', 'Wis'], ['cha', 'Cha']],
   pf2e: [['fort', 'Fortitude'], ['ref', 'Reflex'], ['will', 'Will']],
 };
+
+export const ATTRIBUTES: readonly (readonly [Attribute, short: string, name: string])[] = [
+  ['str', 'Str', 'Strength'], ['dex', 'Dex', 'Dexterity'], ['con', 'Con', 'Constitution'],
+  ['int', 'Int', 'Intelligence'], ['wis', 'Wis', 'Wisdom'], ['cha', 'Cha', 'Charisma'],
+];
 
 /** Temporary hit points go first. */
 export function damage(stats: TokenStats, amount: number): TokenStats {
