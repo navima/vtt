@@ -655,6 +655,16 @@ try {
   await until('a prefab is made', dm, () => [...game.campaign.prefabs.values()].some((p) => p.item.name === 'Goblin' && p.item.stats?.hp === 7 && p.item.stats.ac === 15));
   await shot(dm, 'e2e-9-prefab-edit');
   await prefabs.getByRole('button', { name: '‹ Prefabs' }).click();
+  const scaleGoblin = (artScale) => dm.evaluate((artScale) => { const [p] = game.campaign.prefabs.values(); game.send({ type: 'prefab.save', prefab: { ...p, item: { ...p.item, artScale } } }); }, artScale);
+  const iconIs = (size) => `(() => { const r = document.querySelector('.card .picture img')?.getBoundingClientRect(); return r?.width === ${size} && r.height === ${size}; })()`;
+  const layout = () => prefabs.evaluate((panel) => JSON.stringify([panel, ...panel.querySelectorAll('*:not(.picture img)')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height, e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'auto']; })));
+  const unscaled = await layout();
+  await scaleGoblin(2);
+  await until('its icon grows with the picture scale', dm, iconIs(72));
+  check('without changing the layout', (await layout()) === unscaled);
+  await shot(dm, 'e2e-9-prefab-scaled');
+  await scaleGoblin(1);
+  await until('and shrinks again', dm, iconIs(36));
   // Creatures: downloaded once, then imported as prefabs
   check('creatures are for Pathfinder only', (await button(dm, 'Import creature…').count()) === 0);
   await setRules('pf2e');

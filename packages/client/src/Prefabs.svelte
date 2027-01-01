@@ -29,8 +29,9 @@
   /** Kept here while editing, so that quick changes do not wait for the server's answer to the one before. */
   let edited = $state.raw<Prefab | null>(null);
   let drag = $state.raw<{ prefab: Prefab; pointer: number; from: Point; x: number; y: number; moving: boolean; drop: ReturnType<MapView['dropAt']> } | null>(null);
+  const artScale = (p: Prefab) => (p.kind === 'tokens' ? p.item.artScale ?? 1 : 1);
   /** Width of the dragged picture: as on the map while over it. */
-  const pixels = $derived(drag?.drop ? drag.drop.pixels * (drag.prefab.kind === 'tokens' ? drag.prefab.item.artScale ?? 1 : 1) : 44);
+  const pixels = $derived(drag ? (drag.drop?.pixels ?? 44) * artScale(drag.prefab) : 0);
   /** The browser reports a click at the end of a drag too. */
   let dragged = false;
 
@@ -130,7 +131,7 @@
           <li>
             <button class="card" onpointerdown={(e) => press(e, p)} onpointermove={move} onpointerup={release} onpointercancel={() => (drag = null)}
               onclick={() => { if (!dragged) edited = p; }}>
-              <img class="picture" src={picture(p)} alt="" draggable="false" />
+              <span class="picture"><img src={picture(p)} alt="" draggable="false" style:scale={artScale(p)} /></span>
               <span class="grow"><span class="clip">{p.item.name || 'Unnamed'}</span>{#if summary(p)}<span class="clip muted">{summary(p)}</span>{/if}</span>
             </button>
           </li>
@@ -154,7 +155,12 @@
   p { margin: 0; }
   .card { width: 100%; display: flex; align-items: center; gap: 8px; padding: 4px; text-align: left; cursor: grab; }
   .card span { display: block; }
-  .picture { width: 36px; height: 36px; flex: none; object-fit: contain; touch-action: none; -webkit-touch-callout: none; }
+  .picture { width: 36px; height: 36px; flex: none; touch-action: none; -webkit-touch-callout: none; }
+  /* Scaled pictures reach over the edge, as on the map, but take no clicks there and stay below the names. */
+  .picture img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+  .card .grow { position: relative; z-index: 1; }
+  /* Without this, they could make the panel scroll. */
+  .list { overflow: clip; overflow-clip-margin: 8px; }
   .ghost { position: fixed; z-index: 1; translate: -50% -50%; object-fit: contain; pointer-events: none; opacity: 0.8; }
   .nowhere { opacity: 0.45; }
 </style>
