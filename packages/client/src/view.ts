@@ -838,7 +838,7 @@ export class MapView {
 
     this.syncSprites(this.tokenSprites, scene.tokens.values(), (t, s) => {
       const seen = game.perceived.get(t.id)!;
-      show(s, this.art.get('tokens', t.image, t.name), t.size * 0.92, t.rotation);
+      show(s, this.art.get('tokens', t.image, t.name), t.size * 0.92 * (t.artScale ?? 1), t.rotation);
       s.renderable = dm || this.shownToPlayers(t);
       s.alpha = t.hidden ? 0.55 : 1;
       s.tint = t.hidden ? HIDDEN_TINT : dm || seen.level === 2 ? 0xffffff : 0xa0a0a0;
@@ -915,11 +915,18 @@ export class MapView {
     return seesStats(role, seat, campaign, t);
   }
 
+  /** Tokens from the lowest to the highest. Those with pictures larger than themselves come first, so that wings cover no other tokens. */
+  private stacked(): Token[] {
+    const tokens = [...this.game.scene.tokens.values()];
+    const larger = (t: Token) => (t.artScale ?? 1) > 1;
+    return tokens.some(larger) ? [...tokens.filter(larger), ...tokens.filter((t) => !larger(t))] : tokens;
+  }
+
   private sortTokens() {
     for (const layer of [this.tokens, this.greyTokens]) {
       const wanted: Sprite[] = [];
-      for (const id of this.game.scene.tokens.keys()) {
-        const s = this.tokenSprites.get(id)!;
+      for (const t of this.stacked()) {
+        const s = this.tokenSprites.get(t.id)!;
         if (s.parent === layer) wanted.push(s);
       }
       if (wanted.some((s, i) => layer.children[i] !== s)) wanted.forEach((s, i) => layer.setChildIndex(s, i));
@@ -932,7 +939,8 @@ export class MapView {
       const s = this.tokenSprites.get(t.id)!;
       const at = this.drag?.kind === 'token' && this.drag.id === t.id ? this.drag : this.previews.get(t.id) ?? t;
       s.position.set(at.x, at.y);
-      s.visible = at.x + t.size > view.x && at.y + t.size > view.y && at.x - t.size < view.x + view.width && at.y - t.size < view.y + view.height;
+      const reach = t.size * (t.artScale ?? 1);
+      s.visible = at.x + reach > view.x && at.y + reach > view.y && at.x - reach < view.x + view.width && at.y - reach < view.y + view.height;
       const bar = this.healthBars.get(t.id);
       if (bar) {
         bar.visible = s.visible && s.renderable;
@@ -1818,9 +1826,10 @@ export class MapView {
     return (['tokens', 'objects', 'lights', 'walls', 'notes', 'drawings'] as const).find((k) => scene[k].has(id)) ?? null;
   }
 
+  /** The highest token here. Parts of a picture outside its token do not count. */
   private tokenAt([x, y]: Point): Token | undefined {
     let hit: Token | undefined;
-    for (const t of this.game.scene.tokens.values()) {
+    for (const t of this.stacked()) {
       if (this.tokenSprites.get(t.id)?.renderable && Math.hypot(t.x - x, t.y - y) <= t.size * 0.5) hit = t;
     }
     return hit;

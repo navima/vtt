@@ -15,6 +15,8 @@ const place = z.number().min(0).max(MAX_CELLS);
 const wallEnd = z.number().min(-2 * MAX_CELLS).max(2 * MAX_CELLS);
 const reach = z.number().min(0).max(2 * MAX_CELLS);
 const size = z.number().min(0.25).max(20);
+/** Smaller than the token would only look like a smaller token. */
+const artScale = z.number().min(1).max(5).optional();
 const rotation = z.number().min(-360).max(360);
 const image = z.string().regex(/^(art:\d{1,2}|[0-9a-f]{32})$/).nullable();
 const asset = z.string().regex(/^[0-9a-f]{32}$/);
@@ -59,7 +61,7 @@ const sheet = {
   spells: entries({ name, dc: count.nullable(), attack: modifier.unwrap().nullable(), text }),
 } satisfies Record<keyof TokenSheet, z.ZodType>;
 const token = z.strictObject({
-  id, name, x: place, y: place, size, rotation, image, viewer: z.boolean(), sight: reach.nullable(), darkvision: reach.nullable(),
+  id, name, x: place, y: place, size, rotation, image, artScale, viewer: z.boolean(), sight: reach.nullable(), darkvision: reach.nullable(),
   lowLight: z.boolean(), hidden: z.boolean(), elevation, stats: stats.optional(), ...sheet,
 }) satisfies z.ZodType<Token>;
 const object = z.strictObject({
@@ -167,12 +169,12 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
 // ---- Exported campaigns ----
 
 /** The version goes up when older programs could no longer read the files. */
-export const CAMPAIGN_FORMAT = { format: 'vtt-campaign', version: 7 } as const;
+export const CAMPAIGN_FORMAT = { format: 'vtt-campaign', version: 8 } as const;
 
 export interface CampaignFile {
   format: typeof CAMPAIGN_FORMAT.format;
-  /** Version 1 had no notes, version 2 no permanent drawings, version 3 no terrain, version 4 no elevation, version 5 no stats and prefabs, version 6 no attributes, languages, skills, actions, weapons, items and the other fields of stat blocks. */
-  version: 1 | 2 | 3 | 4 | 5 | 6 | typeof CAMPAIGN_FORMAT.version;
+  /** Version 1 had no notes, version 2 no permanent drawings, version 3 no terrain, version 4 no elevation, version 5 no stats and prefabs, version 6 no attributes, languages, skills, actions, weapons, items and the other fields of stat blocks, version 7 no pictures larger than their token. */
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | typeof CAMPAIGN_FORMAT.version;
   campaign: WireCampaign;
   assets: readonly UploadedImage[];
 }
@@ -197,7 +199,7 @@ const storedDrawing = drawing.extend({ points: z.array(z.number()).min(4).max(2 
 
 export const campaignFileSchema = z.strictObject({
   format: z.literal(CAMPAIGN_FORMAT.format),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(CAMPAIGN_FORMAT.version)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(CAMPAIGN_FORMAT.version)]),
   campaign: z.strictObject({
     // Names given on the command line can be longer than the 80 characters allowed elsewhere.
     id, name: z.string().trim().min(1), activeScene: id, nextScene: id.nullable(), ruleSet, playerMovement: z.boolean(),

@@ -183,7 +183,7 @@ it('refuses damaged and manipulated files without leaving anything behind', asyn
     'not a zip': Buffer.from('hello'),
     truncated: file.subarray(0, file.length / 2),
     'other zip': await zip(new Map([['readme.txt', Buffer.from('hi')]])),
-    'newer version': await zip(manifest((m) => (m.version = 8))),
+    'newer version': await zip(manifest((m) => (m.version = 9))),
     'image path': await zip(manifest((m) => (m.assets[0].id = '../../evil'))),
     'no DM': await zip(manifest((m) => (m.campaign.seats = m.campaign.seats.filter((s: any) => s.role !== 'dm')))),
     'missing map': await zip(manifest((m) => (m.assets = m.assets.filter((a: any) => a.kind !== 'map')))),

@@ -331,6 +331,8 @@ An area in line of sight but in unrelieved darkness counts as not visible. A dis
 
 A token is drawn whole if its centre or any of four inset corner points is visible to the party. This avoids creatures being sliced by the fog edge. Viewers are always shown unless hidden.
 
+The picture of a token can be drawn up to five times larger than the token, for art with wings or weapons that reach over the edge. This changes only the looks: cells, clicks, selection rings, vision and the points above follow the size of the token. Such tokens lie below the others, so that their wings cover nobody.
+
 The visual difference between low light, darkvision and explored areas must be obvious at a glance. M1 includes checking this on real maps.
 
 ### Computing visibility polygons

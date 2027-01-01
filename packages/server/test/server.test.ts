@@ -336,7 +336,7 @@ describe('permissions', () => {
     const stats = { ...NO_STATS, hp: 7, maxHp: 7, ac: 15, saves: { dex: 2 } };
     const prefab: Prefab = {
       id: 'goblin', kind: 'tokens', light: { bright: 4, low: 8, on: true },
-      item: { name: 'Goblin', size: 1, rotation: 0, image: null, viewer: false, sight: null, darkvision: 12, lowLight: false, hidden: false, stats },
+      item: { name: 'Goblin', size: 1, rotation: 0, image: null, artScale: 1.5, viewer: false, sight: null, darkvision: 12, lowLight: false, hidden: false, stats },
     };
     await dm.command({ type: 'prefab.save', prefab });
     for (const c of [alice, spectator]) {
@@ -345,10 +345,12 @@ describe('permissions', () => {
     }
     await expect(dm.command({ type: 'prefab.save', prefab: { ...prefab, item: { ...prefab.item, x: 1 } } as Prefab })).rejects.toThrow('not valid');
     await expect(dm.command({ type: 'prefab.save', prefab: { ...prefab, item: { ...prefab.item, stats: { ...stats, hp: -1 } } } as Prefab })).rejects.toThrow('not valid');
+    for (const artScale of [0.5, 6]) await expect(dm.command({ type: 'prefab.save', prefab: { ...prefab, item: { ...prefab.item, artScale } } as Prefab })).rejects.toThrow('not valid');
 
     for (const id of ['g1', 'g2']) await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: placePrefab(prefab, [5.5, 5.5], dm.scene, id) });
     await alice.sync();
     expect(['g1', 'g2'].map((id) => alice.scene.tokens.get(id)?.name)).toEqual(['Goblin', 'Goblin 2']);
+    expect(alice.scene.tokens.get('g2')?.artScale).toBe(1.5);
     expect([...alice.scene.lights.values()].filter((l) => l.carrier === 'g2').length).toBe(1);
     // Copies are independent of each other and of the prefab.
     await dm.command({ type: 'scene.edit', scene: dm.scene.id, events: [{ type: 'item.changed', kind: 'tokens', id: 'g1', change: { stats: damage(stats, 5) } }] });

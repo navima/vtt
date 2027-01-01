@@ -75,6 +75,8 @@ export interface Token extends TokenSheet {
   readonly rotation: number;
   /** Asset ID, `art:<number>` for a built-in picture, or null for one made from the name. */
   readonly image: string | null;
+  /** How much larger than the token its picture is drawn, for example for wings that reach over the edge. Changes only the looks. Missing means 1. */
+  readonly artScale?: number;
   readonly viewer: boolean;
   /** null = unlimited, 0 = blind */
   readonly sight: number | null;

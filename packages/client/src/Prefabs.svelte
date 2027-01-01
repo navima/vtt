@@ -29,6 +29,8 @@
   /** Kept here while editing, so that quick changes do not wait for the server's answer to the one before. */
   let edited = $state.raw<Prefab | null>(null);
   let drag = $state.raw<{ prefab: Prefab; pointer: number; from: Point; x: number; y: number; moving: boolean; drop: ReturnType<MapView['dropAt']> } | null>(null);
+  /** Width of the dragged picture: as on the map while over it. */
+  const pixels = $derived(drag?.drop ? drag.drop.pixels * (drag.prefab.kind === 'tokens' ? drag.prefab.item.artScale ?? 1 : 1) : 44);
   /** The browser reports a click at the end of a drag too. */
   let dragged = false;
 
@@ -144,7 +146,7 @@
 {/if}
 
 {#if drag?.moving}
-  <img class={['ghost', { nowhere: !drag.drop }]} src={picture(drag.prefab)} alt="" style:width="{drag.drop?.pixels ?? 44}px" style:height="{drag.drop?.pixels ?? 44}px"
+  <img class={['ghost', { nowhere: !drag.drop }]} src={picture(drag.prefab)} alt="" style:width="{pixels}px" style:height="{pixels}px"
     style:left="{drag.drop?.x ?? drag.x}px" style:top="{drag.drop?.y ?? drag.y}px" style:rotate="{drag.drop ? drag.prefab.item.rotation : 0}deg" />
 {/if}
 

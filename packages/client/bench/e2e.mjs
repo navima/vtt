@@ -455,6 +455,17 @@ try {
   await until('a flying token sees it', player, reached, [ledge[0], hero.y]);
   await until('and shows its height', player, (text) => [...view.heightTexts.values()].some((t) => t.visible && t.text === text), `↑ ${2 * feet}${unit}`);
   await shot(player, 'e2e-9-elevation-flying');
+  // Art that reaches over the edge of its token
+  const artWidth = (id) => view.tokenSprites.get(id).width / game.scene.tokens.get(id).size;
+  await dm.getByLabel('Picture scale').fill('2.5');
+  await dm.getByLabel('Picture scale').press('Enter');
+  await until('a picture can be larger than its token', player, ([id, width]) => Math.abs(eval(width)(id) - 2.3) < 0.01, [hero.id, `(${artWidth})`]);
+  check('but is clicked only where the token is', await dm.evaluate((id) => { const { x, y } = game.scene.tokens.get(id); return view.tokenAt([x, y])?.id === id && view.tokenAt([x + 0.8, y])?.id !== id; }, hero.id));
+  check('and lies below other tokens', await dm.evaluate((id) => view.stacked()[0].id === id && view.tokenSprites.get(id).parent.children[0] === view.tokenSprites.get(id), hero.id));
+  await shot(dm, 'e2e-9-large-art');
+  await dm.getByLabel('Picture scale').fill('1');
+  await dm.getByLabel('Picture scale').press('Enter');
+  await until('and made to fit again', player, (id) => game.scene.tokens.get(id).artScale === 1, hero.id);
   check('players have no elevation tool', (await button(player, /^Elevation/).count()) === 0);
   await dm.evaluate(([id, ambient]) => game.edit({ type: 'item.changed', kind: 'tokens', id, change: { elevation: 0 } }, { type: 'scene.changed', change: { ambient } }, { type: 'ground.painted', height: 0, runs: game.scene.ground.map(([x, y, w]) => [x, y, w]) }), [hero.id, ambient]);
   await until('the ground can be made level again', player, () => !game.scene.ground.length && !view.ground.visible && !view.heightTexts.size);

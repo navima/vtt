@@ -76,6 +76,9 @@
     <label title="In cells">Size<input class="num" type="number" min="0.25" max="20" step="any" value={piece.size} onchange={(e) => number(e, piece.size, (size) => change({ size }))} /></label>
     <label title="In degrees (Q, E)">Rotation<input class="num" type="number" min="-360" max="360" step="any" value={piece.rotation} onchange={(e) => number(e, piece.rotation, (rotation) => change({ rotation }))} /></label>
   {/if}
+  {#if token && !reading}
+    <label title="How much larger than the token its picture is drawn, for art with wings or weapons that reach over the edge. Raise it until the circle in the picture fits the ring around the selected token.">Picture scale<input class="num" type="number" min="1" max="5" step="any" value={token.artScale ?? 1} onchange={(e) => number(e, token.artScale ?? 1, (artScale) => ontoken({ artScale }))} /></label>
+  {/if}
   {#if token}
     <label title="Height above the ground. {cellsHint}. For creatures that fly or climb. They look, and carry lights, from this height plus their size.">Height<input class="num" type="number" aria-label="Height above the ground" min="0" max="1000" step="any" value={token.elevation ?? 0} onchange={(e) => number(e, token.elevation ?? 0, (elevation) => ontoken({ elevation }))} /></label>
   {/if}
